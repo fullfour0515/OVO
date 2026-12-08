@@ -33,7 +33,7 @@
         ]],
         ['rules', '规则与格式', [
             ['{{在线逻辑规则}}', '特殊消息与聊天功能'], ['{{输出格式}}', '全部消息格式'], ['{{双语规则}}', '双语模式规则'],
-            ['{{回复条数规则}}', '回复条数'], ['{{自主收藏规则}}', '角色自主收藏协议']
+            ['{{回复条数规则}}', '回复条数'], ['{{自主收藏规则}}', '角色自主收藏协议'], ['{{表情包规则}}', '可用表情包列表与发送格式']
         ]]
     ];
 
@@ -252,6 +252,14 @@
         return blocks.filter(Boolean).join('\n');
     }
 
+    function buildStickerRule(character) {
+        if (typeof getAvailablePrivateStickers !== 'function') return '';
+        const stickers = getAvailablePrivateStickers(character);
+        if (!stickers.length) return '';
+        const names = stickers.map(s => character.stickerDescriptionEnabled && s.description && s.description.trim() ? `${s.name}(画面:${s.description})` : s.name).join(', ');
+        return `你可以发送表情包，这是可选的，根据对话自行判断要不要发。必须从以下列表中选择，不允许凭空捏造：[${names}]。格式：[${character.realName}的表情包：名称]。名称必须和列表完全一致，否则表情包无法显示。`;
+    }
+
     function buildUserFavorites(character) {
         if (!character.charAwareUserFavorites) return '';
         let favorites = (db.favorites || []).filter(entry => entry.favoriteBy === 'user');
@@ -317,6 +325,7 @@
             '双语规则': bilingual,
             '回复条数规则': replyRule,
             '自主收藏规则': autoFavorite,
+            '表情包规则': buildStickerRule(character),
             '用户收藏内容': buildUserFavorites(character),
             '动态能力与已看内容': window.Moments?.promptForCharacter(character.id, !!opts.isBackground) || ''
         };
