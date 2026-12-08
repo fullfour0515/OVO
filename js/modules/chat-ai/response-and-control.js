@@ -260,7 +260,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         const extractedThinking = extractThinkingBlocks(fullResponse);
         if (extractedThinking.thinking) {
             const thinkingContent = extractedThinking.thinking;
-            if (chat._cotDisplayMode !== 'hidden') {
+            // 开了「显示思维链」时，即使思考展示选了不显示也留下这条，好挂「思维链」条
+            if (chat._cotDisplayMode !== 'hidden' || window.OvoThinkingLive?.enabled()) {
             // 创建思考过程消息对象
             const thinkingMsg = {
                 id: `msg_${Date.now()}_${Math.random()}`,
@@ -269,7 +270,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
                 timestamp: Date.now(),
                 isThinking: true,
                 isContextDisabled: true, // 【关键】标记为不进入上下文
-                thinkingDisplay: chat._cotDisplayMode || ''
+                thinkingDisplay: chat._cotDisplayMode || '',
+                ...(window.OvoThinkingLive ? window.OvoThinkingLive.takeMeta(targetChatId) : {})
             };
             if (forcedMember) thinkingMsg.senderId = forcedMember.id;
             

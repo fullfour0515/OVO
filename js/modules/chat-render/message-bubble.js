@@ -51,6 +51,12 @@ function createMessageBubbleElement(message, isContinuous = false) {
         isThinking = true;
     }
 
+    // 开了「显示思维链」：思考消息一律收成「▶ 思维链」条，点开看全文（调试模式仍走原样）
+    if (isThinking && !showDebugContent && window.OvoThinkingLive?.enabled()) {
+        const thinkingBar = window.OvoThinkingLive.renderSaved(message, content);
+        if (thinkingBar) return thinkingBar;
+    }
+
     if (isThinking && !showDebugContent && (message.thinkingDisplay === 'summary' || message.thinkingDisplay === 'detail')) {
         const wrapper = document.createElement('div');
         wrapper.className = 'message-wrapper received cot-thinking-visible';
