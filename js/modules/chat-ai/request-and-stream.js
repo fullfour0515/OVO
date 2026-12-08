@@ -1191,6 +1191,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
     } finally {
         if (replyOptions.signal) replyOptions.signal.removeEventListener('abort', abortMemberRequest);
         stopReplyWatchdog();
+        if (window.OvoThinkingLive) window.OvoThinkingLive.end(chatId);
         if (replyTask && window.ReplyResilience) {
             try { await window.ReplyResilience.flush(replyTask); } catch (_) { /* best effort lifecycle checkpoint */ }
         }
@@ -1212,6 +1213,9 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
     let fullResponse = "", fullReasoning = "", accumulatedChunk = "";
     const tokenRecord = response._ovoTokenRecord || null;
     let streamFinished = false;
+    // 思维链实时展示（开关关着时 thinkToken 为 null，下面几处都不做事）
+    const thinkLive = !isBackground && window.OvoThinkingLive ? window.OvoThinkingLive : null;
+    const thinkToken = thinkLive ? thinkLive.begin(targetChatId, targetChatType) : null;
     const processSseBlock = block => {
         const data = block.split(/\r?\n/)
             .filter(line => line.startsWith('data:'))
@@ -1225,6 +1229,10 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
             const extracted = extractAiProviderResponse(parsed, apiType, true);
             fullResponse += extracted.content;
             fullReasoning += extracted.reasoning || '';
+            if (thinkToken) {
+                if (extracted.reasoning) thinkLive.pushNative(thinkToken, extracted.reasoning);
+                else if (extracted.content && !fullReasoning) thinkLive.pushTagged(thinkToken, fullResponse);
+            }
         } catch (error) {
             console.warn('[ReplyStream] ignored malformed SSE event:', error);
         }
@@ -1263,10 +1271,14 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
                 });
             }
         }
+    } catch (error) {
+        if (thinkToken) thinkLive.abort(thinkToken);
+        throw error;
     } finally {
         if (signal) signal.removeEventListener('abort', abortStream);
     }
     if (signal && signal.aborted) {
+        if (thinkToken) thinkLive.abort(thinkToken);
         throw signal.reason || new DOMException('The operation was aborted.', 'AbortError');
     }
     accumulatedChunk += decoder.decode();
@@ -1283,15 +1295,18 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
                 if (typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, item, tokenRecord);
                 const extracted = extractAiProviderResponse(item, apiType, true);
                 fullReasoning += extracted.reasoning || '';
+                if (thinkToken && extracted.reasoning) thinkLive.pushNative(thinkToken, extracted.reasoning);
                 return extracted.content;
             }).join('');
         } catch (e) {
             console.error("Error parsing Gemini stream:", e, "Chunk:", accumulatedChunk);
+            if (thinkToken) thinkLive.abort(thinkToken);
             if (!isBackground) showToast("解析Gemini响应失败");
             throw e;
         }
     }
     if (replyTask && window.ReplyResilience) window.ReplyResilience.checkpoint(replyTask, fullResponse, fullReasoning);
+    if (thinkToken) thinkLive.finish(thinkToken);
     // === 【补丁：补全流式输出时丢失的开头标签】 ===
     // 无论前台后台，只要是CoT开启且被预填吃掉了开头，都要补回来
     let isOfflineNode = false;
