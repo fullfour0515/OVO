@@ -5,22 +5,31 @@ function getPeekResponseFormat(character) {
 }
 
 function parsePeekResponse(content, format) {
+    // 思考模型可能把 <think>…</think> 混进正文，先去掉，再找 JSON / XML。
+    if (typeof content === 'string') content = content.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(think|thinking)>/i, '');
     if (format !== 'json') return parseXmlToJson(content);
     if (typeof content !== 'string' || !content.trim()) {
-        throw new Error('AI 没有返回可解析的正文，请手动刷新。');
+        throw new Error('AI 没有返回可解析的正文（检查查手机用的 API 是否能正常回复），请手动刷新。');
     }
 
     const source = content.trim();
-    const fenced = source.match(/^\s*```json[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/im);
-    // 旧版也允许 JSON 对象前后带少量说明文字。
-    const jsonText = fenced?.[1] ?? (/^[\[<]/.test(source) ? source : source.match(/\{[\s\S]*\}/)?.[0]);
-    try {
-        const parsed = JSON.parse(jsonText);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-    } catch {
-        // 用统一的错误提示，避免把角色正文写到报错里。
+    const fenced = source.match(/```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/i);
+    const candidates = [];
+    if (fenced?.[1]) candidates.push(fenced[1]);
+    const start = source.indexOf('{');
+    const end = source.lastIndexOf('}');
+    if (start >= 0 && end > start) candidates.push(source.slice(start, end + 1));
+    for (const jsonText of candidates) {
+        try {
+            const parsed = JSON.parse(jsonText);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        } catch {
+            // 试下一个候选。
+        }
     }
-    throw new Error('JSON 解析错误：AI 返回的内容不是有效的 JSON 对象，请手动刷新。');
+    console.warn('查手机 API 原始返回', content);
+    const snippet = source.replace(/\s+/g, ' ').slice(0, 40);
+    throw new Error(`JSON 解析错误：AI 返回的内容不是有效的 JSON 对象（开头是：${snippet}），请手动刷新。`);
 }
 
 function parseXmlToJson(xmlString) {
