@@ -64,7 +64,8 @@
                 thinking: thinking || 0, thinkingEstimated, estimated,
                 firstByteMs: record.headersAt ? record.headersAt - sentAt : null,
                 firstOutputMs: record.firstOutputAt ? record.firstOutputAt - sentAt : null,
-                totalMs: Math.max(0, doneAt - sentAt)
+                totalMs: Math.max(0, doneAt - sentAt),
+                ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {})
             };
             decorate(target);
             return target.tokenStats;
@@ -120,6 +121,19 @@
 
     function seconds(ms) { return ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`; }
 
+    // 调工具的回复是好几次请求加起来的，逐次列出来，看清楚钱花在哪一次
+    function rounds(s) {
+        if (!Array.isArray(s.rounds) || s.rounds.length < 2) return '';
+        const rows = s.rounds.map((r, i) => {
+            const parts = [];
+            if (r.cached) parts.push(`命中 ${short(r.cached)}`);
+            if (r.cacheWrite) parts.push(`写入 ${short(r.cacheWrite)}`);
+            const value = r.input == null ? '—' : `${short((r.input || 0) + (r.output || 0))}`;
+            return line(`第 ${i + 1} 次`, value, '', parts.join(' · '));
+        }).join('');
+        return `<div class="ovo-tk-section">${line('请求次数', `${s.rounds.length} 次`)}<div class="ovo-tk-note">调工具时每一次都要把整段对话重新发一遍</div>${rows}</div>`;
+    }
+
     function open(message) {
         const s = message.tokenStats;
         if (!s) return;
@@ -154,6 +168,7 @@
             ${bar([{ cls: 'hit', value: thinking }, { cls: 'miss', value: answer }])}
             ${line('思考', thinking.toLocaleString(), 'hit', s.thinkingEstimated ? '按字数估' : '')}
             ${line('回答', answer.toLocaleString(), 'miss')}</div>
+            ${rounds(s)}
             <div class="ovo-tk-sep"></div>
             ${line('首响应', seconds(s.firstByteMs))}${line('首输出', seconds(s.firstOutputMs))}${line('耗时', `${(s.totalMs / 1000).toFixed(1)}s`)}${line('速度', speed)}
             ${money1}

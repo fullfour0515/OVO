@@ -401,7 +401,9 @@ function mergeToolTokenRecords(records) {
         firstOutputAt: first.firstOutputAt,
         doneAt: last.doneAt,
         estimatedInput: list.reduce((n, r) => n + (Number(r.estimatedInput) || 0), 0),
-        usage
+        usage,
+        // 每次请求各自的用量：调工具时每一轮都要把整段对话重发一遍，合计会成倍涨
+        rounds: list.length > 1 ? list.map(r => ({ input: r.usage?.input ?? null, cached: r.usage?.cached || 0, cacheWrite: r.usage?.cacheWrite || 0, output: r.usage?.output ?? null })) : undefined
     };
 }
 
@@ -1079,6 +1081,8 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         try { applyNativeThinkingConfig(toolRequestBody, toolProtocol, model, toolThinking); } catch (error) { console.warn('[MCP] thinking config skipped', error); }
                         toolEndpoint = `${url}/v1/chat/completions`;
                     }
+                    // 缓存诊断只比每轮回复的第一次请求，看它和上一轮回复比是从哪里断开的
+                    if (!toolTokenRecords.length && window.OvoCacheMode) { try { window.OvoCacheMode.recordRequest(chat.id, toolRequestBody); } catch (error) { /* 诊断失败不影响回复 */ } }
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
                     let toolResponse;
                     try { toolResponse = await fetch(toolEndpoint, {
