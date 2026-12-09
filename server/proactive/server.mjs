@@ -62,6 +62,14 @@ function describeNow(time, timeZone) {
 
 // ---------- 校验 ----------
 
+// 主动消息的提示词，{间隔} 会换成距离上次互动多久。OVO 设置里可以改。
+export const DEFAULT_WAKE_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
+// 模型没法「不输出」，所以给它一个不发的写法；这句不管提示词怎么改都会带上
+const SKIP_RULE = '（这次发不发由你决定。不想发——生气了、想冷着，或者就是不想——就只输出 [不发]，别的什么都不写；想发就直接写要发的话。）';
+export function isSkip(text) {
+    return /^\s*[\[【]?\s*不发\s*[\]】]?\s*[。.!！]?\s*$/.test(String(text || ''));
+}
+
 function cleanSettings(value = {}) {
     const number = (v, min, max, fallback) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : fallback;
     let timezone = 'Asia/Taipei';
@@ -72,6 +80,7 @@ function cleanSettings(value = {}) {
         dailyCap: number(value.dailyCap, 0, 24, 3),
         quietStart: minutesOf(value.quietStart) == null ? '' : value.quietStart,
         quietEnd: minutesOf(value.quietEnd) == null ? '' : value.quietEnd,
+        prompt: typeof value.prompt === 'string' ? value.prompt.trim().slice(0, 4000) : '',
         timezone
     };
 }
@@ -110,8 +119,12 @@ export function buildPrompt(state, now) {
     const { snapshot, settings } = state;
     const pending = (state.inbox || []).filter(item => item.chatId === snapshot.chatId).map(item => ({ role: 'assistant', content: item.text }));
     const since = Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
-    const name = snapshot.charName || '你';
-    const instruction = `[系统通知：距离上次互动已有${describeGap(now - since)}，对方现在没有打开聊天。请以${name}的身份主动发消息，可以开启新话题，也可以自然地延续之前的对话。${pending.length ? '你之前主动发的消息对方还没看到，不要重复。' : ''}]\n\n现在时间：${describeNow(now, settings.timezone)}（以这个时间为准）`;
+    const template = settings.prompt || DEFAULT_WAKE_PROMPT;
+    const lines = [template.split('{间隔}').join(describeGap(now - since))];
+    if (pending.length) lines.push('（你之前主动发的消息对方还没看到，不要重复。）');
+    if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
+    lines.push(SKIP_RULE);
+    const instruction = `${lines.join('\n')}\n\n现在时间：${describeNow(now, settings.timezone)}（以这个时间为准）`;
     return { system: snapshot.systemPrompt, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
 }
 
@@ -162,8 +175,9 @@ export async function generate(api, prompt, fetchImpl = fetch) {
         reasoning = reasoningText(message.reasoning_content) || reasoningText(message.reasoning) || reasoningText(message.reasoning_text) || reasoningText(message.reasoning_details);
     }
     const split = splitThinking(text);
-    if (!split.text) throw new Error('接口没有返回内容');
-    return { text: split.text, thinking: [String(reasoning || '').trim(), split.thinking].filter(Boolean).join('\n\n') };
+    const thinking = [String(reasoning || '').trim(), split.thinking].filter(Boolean).join('\n\n');
+    if (!split.text && !thinking) throw new Error('接口没有返回内容');
+    return { text: split.text, thinking };
 }
 
 // ---------- 推送 ----------
@@ -212,7 +226,7 @@ export function whyNot(state, now, { presenceGraceMinutes = 10 } = {}) {
     if (inQuietHours(now, settings)) return '免打扰时段';
     const day = zonedParts(now, settings.timezone).day;
     if ((state.count?.day === day ? state.count.n : 0) >= settings.dailyCap) return '今天已到上限';
-    const since = Math.max(state.snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
+    const since = Math.max(state.snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
     if (now - since < settings.silenceMinutes * 60000) return '沉默时间还不够';
     return '';
 }
@@ -224,6 +238,16 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     if (reason) return { sent: false, reason };
     try {
         const { text, thinking } = await generate(api, buildPrompt(state, now), fetchImpl);
+        // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
+        if (!text || isSkip(text)) {
+            const at = Date.now();
+            store.update(next => {
+                next.lastSkipAt = at;
+                next.retryAfter = 0;
+                next.lastRun = { at, result: '他这次选择了不发', ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
+            });
+            return { sent: false, skipped: true, reason: '他这次选择了不发', thinking };
+        }
         const item = { id: randomUUID(), chatId: state.snapshot.chatId, text, ...(thinking ? { thinking } : {}), createdAt: Date.now() };
         const day = zonedParts(item.createdAt, state.settings.timezone).day;
         store.update(next => {
@@ -357,6 +381,7 @@ export function createProactiveServer(context) {
             }
             if (route === '/trigger') {
                 const result = await runOnce(context, { force: true });
+                if (result.skipped) return reply(200, { sent: false, skipped: true, thinking: result.thinking || '' });
                 return reply(result.sent ? 200 : 409, result.sent ? { sent: true, pushed: result.pushed } : { error: result.reason });
             }
             throw new HttpError(404, '接口不存在');

@@ -6,7 +6,8 @@
     const STORAGE_KEY = 'ovo_proactive_v1';
     const DONE_KEY = 'ovo_proactive_done_v1';
     const CARD_ID = 'ovo-proactive-card';
-    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '' };
+    const DEFAULT_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
+    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT };
     let captured = null;
     let pulling = false;
     let heartbeatTimer = null;
@@ -21,6 +22,7 @@
         return {
             enabled: !!s.enabled, silenceMinutes: Number(s.silenceMinutes) || 120, dailyCap: Number(s.dailyCap) || 0,
             quietStart: s.quietStart || '', quietEnd: s.quietEnd || '',
+            prompt: String(s.prompt || '').trim(),
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei'
         };
     }
@@ -149,6 +151,11 @@
 
     function escapeAttr(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 
+    function clip(text, n = 300) {
+        const t = String(text || '').replace(/\s+/g, ' ').trim();
+        return t.length > n ? t.slice(0, n - 1) + '…' : t;
+    }
+
     function describeStatus(s) {
         const parts = [];
         if (s.chatName) parts.push(`快照：和${s.chatName}的 ${s.messageCount} 条记录`);
@@ -158,6 +165,7 @@
         if (!s.apiReady) parts.push('服务器还没填 API');
         if (!s.push?.length) parts.push('服务器还没配推送');
         if (s.lastRun) parts.push(`上次：${new Date(s.lastRun.at).toLocaleString()} ${s.lastRun.result}`);
+        if (s.lastRun?.thinking) parts.push(`他当时在想：${clip(s.lastRun.thinking)}`);
         return parts.join('\n');
     }
 
@@ -179,6 +187,7 @@
                 <label>每天最多几条<input type="number" data-k="dailyCap" min="0" max="24" value="${escapeAttr(s.dailyCap)}"></label>
                 <label>免打扰开始<input type="time" data-k="quietStart" value="${escapeAttr(s.quietStart)}"></label>
                 <label>免打扰结束<input type="time" data-k="quietEnd" value="${escapeAttr(s.quietEnd)}"></label>
+                <label class="ovo-proactive-wide">叫醒他时说的话（{间隔} 会换成过了多久；他可以选择不发）<textarea data-k="prompt" rows="4">${escapeAttr(s.prompt)}</textarea></label>
             </div>
             <div class="ovo-proactive-actions">
                 <button type="button" class="btn btn-primary" data-act="save">保存并同步</button>
@@ -193,6 +202,7 @@
             card.querySelectorAll('[data-k]').forEach(input => { next[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value.trim(); });
             next.silenceMinutes = Number(next.silenceMinutes) || 120;
             next.dailyCap = Number(next.dailyCap) || 0;
+            if (!next.prompt) next.prompt = DEFAULT_PROMPT;
             saveSettings(next);
             return next;
         };
@@ -209,6 +219,7 @@
             if (act === 'status') run('查询', async () => describeStatus(await request('/status')));
             if (act === 'trigger') run('生成', async () => {
                 const r = await request('/trigger', 'POST', {});
+                if (r.skipped) return `他这次选择了不发${r.thinking ? `\n他当时在想：${clip(r.thinking)}` : ''}`;
                 const shown = await pullInbox().catch(() => 0);
                 return `已生成，推送：${(r.pushed || []).join('，') || '没配推送'}${shown ? '\n已收进聊天记录' : ''}`;
             });

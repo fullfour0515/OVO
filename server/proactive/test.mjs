@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate } from './server.mjs';
+import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -80,6 +80,42 @@ const tinyPrompt = { system: 's', messages: [{ role: 'user', content: 'hi' }] };
 assert.deepEqual(await generate(api, tinyPrompt, reply({ choices: [{ message: { content: '[小克的消息：在吗]', reasoning_content: '她该醒了' } }] })), { text: '[小克的消息：在吗]', thinking: '她该醒了' });
 assert.deepEqual(await generate({ ...api, format: 'anthropic' }, tinyPrompt, reply({ content: [{ type: 'thinking', thinking: '想她' }, { type: 'text', text: '[小克的消息：早]' }] })), { text: '[小克的消息：早]', thinking: '想她' });
 assert.deepEqual(await generate(api, tinyPrompt, reply({ choices: [{ message: { content: '没闭合的思考</think>[小克的消息：嗯]' } }] })), { text: '[小克的消息：嗯]', thinking: '没闭合的思考' });
+
+// 他可以选择不发
+assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') && !isSkip('[小克的消息：不发了，睡吧]'));
+{
+    const skipStore = new JsonStateStore(path.join(dir, 'skip.json'));
+    skipStore.update(next => {
+        next.settings = { enabled: true, silenceMinutes: 60, dailyCap: 3, quietStart: '', quietEnd: '', timezone: 'Asia/Taipei', prompt: '' };
+        next.snapshot = { chatId: 'c1', charName: '小克', systemPrompt: 'sys', messages: [{ role: 'user', content: '哼' }], lastMessageAt: Date.now() - 3 * 3600000 };
+        next.lastSeenAt = Date.now() - 3 * 3600000;
+    });
+    const sent = [];
+    const skipFetch = async (url, options) => {
+        sent.push({ url, body: JSON.parse(options.body) });
+        if (url.endsWith('/v1/chat/completions')) return new Response(JSON.stringify({ choices: [{ message: { content: '[不发]', reasoning_content: '还在生气，不找她' } }] }), { status: 200 });
+        return new Response('{}', { status: 200 });
+    };
+    const skipContext = { ...context, store: skipStore };
+    const prompt0 = buildPrompt(skipStore.get(), Date.now());
+    const last0 = prompt0.messages.at(-1).content;
+    assert.ok(last0.includes(DEFAULT_WAKE_PROMPT.split('{间隔}')[0]) && last0.includes('3 小时') && last0.includes('[不发]'));
+    const r = await runOnce(skipContext, { fetchImpl: skipFetch });
+    assert.equal(r.skipped, true);
+    assert.equal(sent.filter(c => !c.url.endsWith('/v1/chat/completions')).length, 0); // 没推送
+    const after = skipStore.get();
+    assert.equal(after.inbox?.length || 0, 0);
+    assert.equal(after.count?.n || 0, 0);
+    assert.equal(after.lastRun.thinking, '还在生气，不找她');
+    assert.equal(whyNot(after, Date.now(), skipContext), '沉默时间还不够');
+    // 一小时后再问，会告诉他上次选了不发；间隔仍从上次真正的互动算
+    const later = Date.now() + 61 * 60000;
+    const last1 = buildPrompt(after, later).messages.at(-1).content;
+    assert.ok(last1.includes('4 小时') && last1.includes('那次你选了不发'));
+    // 自定义提示词
+    skipStore.update(next => { next.settings.prompt = '过了{间隔}，想她吗'; });
+    assert.ok(buildPrompt(skipStore.get(), later).messages.at(-1).content.includes('过了4 小时'));
+}
 
 // 跨域来源限制
 assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer ' + context.clientToken, Origin: 'https://evil.example' } })).status, 403);
