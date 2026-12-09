@@ -106,7 +106,10 @@
         const tag = document.createElement('button');
         tag.type = 'button';
         tag.className = 'ovo-token-tag';
-        tag.textContent = `${s.estimated ? '≈' : ''}${short((s.input || 0) + (s.output || 0))} tokens`;
+        // 外面的小标签和 Kelivo 一样显示当前这一次的大小；调工具时取最后一次请求，几次加起来的总数在面板里
+        const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
+        const shown = lastRound && lastRound.input != null ? (lastRound.input || 0) + (lastRound.output || 0) : (s.input || 0) + (s.output || 0);
+        tag.textContent = `${s.estimated ? '≈' : ''}${short(shown)} tokens`;
         tag.addEventListener('click', event => { event.stopPropagation(); open(message); });
         row.appendChild(tag);
     }
