@@ -1006,10 +1006,47 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 // 工具回合不走流式：每轮的思考、token 记下来，最后拼回这一轮回复
                 const toolTokenRecords = [];
                 const toolReasoning = [];
+                const toolProtocol = apiConfig.apiProtocol || (provider === 'gemini' ? 'gemini' : 'openai_chat');
+                const toolThinking = requestBody.__ovoThinking;
+                const toolBaseLength = initialMessages.length;
+                let lastToolDefinitions = [];
                 const sendToolAwareRequest = async input => {
                     let toolRequestBody;
                     let toolEndpoint;
-                    if (provider === 'gemini') {
+                    let toolHeaders = null;
+                    if (input.tools && input.tools.length) lastToolDefinitions = input.tools;
+                    if (toolProtocol === 'anthropic' && provider !== 'gemini') {
+                        // Anthropic 协议走原生 /v1/messages：思考配置、缓存、自定义参数都和平时一样，
+                        // 工具回合的 thinking 块原样传回去（带工具时官方要求这样）
+                        const { __ovoThinking: _ignoredThinking, ...baseBody } = requestBody;
+                        const prepared = prepareAiProviderRequest(apiConfig, { ...baseBody, __ovoThinking: toolThinking, messages: input.messages.slice(0, toolBaseLength), stream: false }, { 'Content-Type': 'application/json' }, '', false);
+                        const extra = [];
+                        input.messages.slice(toolBaseLength).forEach(message => {
+                            if (!message) return;
+                            if (message.role === 'tool') {
+                                const block = { type: 'tool_result', tool_use_id: message.tool_call_id, content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || '') };
+                                const prev = extra[extra.length - 1];
+                                if (prev && prev.role === 'user' && Array.isArray(prev.content) && prev.content.every(b => b.type === 'tool_result')) prev.content.push(block);
+                                else extra.push({ role: 'user', content: [block] });
+                                return;
+                            }
+                            if (message.role === 'assistant' && Array.isArray(message.__anthropicContent)) {
+                                extra.push({ role: 'assistant', content: message.__anthropicContent });
+                                return;
+                            }
+                            extra.push({ role: message.role === 'assistant' ? 'assistant' : 'user', content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || '') });
+                        });
+                        const definitions = (lastToolDefinitions || []).map(tool => tool.function).filter(Boolean)
+                            .map(fn => ({ name: fn.name, description: fn.description || '', input_schema: fn.parameters || { type: 'object', properties: {} } }));
+                        toolRequestBody = { ...prepared.body, messages: [...prepared.body.messages, ...extra], stream: false };
+                        if (definitions.length) {
+                            toolRequestBody.tools = definitions;
+                            // 开着思考时官方只允许 auto / none
+                            toolRequestBody.tool_choice = input.forceFinal ? { type: 'none' } : (input.requireTool && !toolRequestBody.thinking ? { type: 'any' } : { type: 'auto' });
+                        }
+                        toolEndpoint = prepared.endpoint;
+                        toolHeaders = prepared.headers;
+                    } else if (provider === 'gemini') {
                         const contents = input.messages.map(message => {
                             if (message && Array.isArray(message.parts)) return message;
                             if (message && message.role === 'tool') {
@@ -1030,19 +1067,23 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         };
                         toolEndpoint = `${url}/v1beta/models/${model}:generateContent?key=${getRandomValue(key)}`;
                     } else {
+                        const { __ovoThinking: _ignoredThinking, ...baseBody } = requestBody;
                         toolRequestBody = {
-                            ...requestBody,
+                            ...baseBody,
                             messages: input.messages,
+                            ...(apiConfig.customBody || {}),
                             stream: false,
                             ...(input.tools && input.tools.length ? { tools: input.tools, tool_choice: input.forceFinal ? 'none' : input.requireTool ? 'required' : 'auto' } : { tools: undefined, tool_choice: undefined })
                         };
+                        // 平时的思考开关（reasoning_effort 等）工具回合也要带上，不然思考就没了
+                        try { applyNativeThinkingConfig(toolRequestBody, toolProtocol, model, toolThinking); } catch (error) { console.warn('[MCP] thinking config skipped', error); }
                         toolEndpoint = `${url}/v1/chat/completions`;
                     }
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
                     let toolResponse;
                     try { toolResponse = await fetch(toolEndpoint, {
                         method: 'POST',
-                        headers: provider === 'gemini' ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+                        headers: toolHeaders || (provider === 'gemini' ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }),
                         body: JSON.stringify(toolRequestBody),
                         signal
                     }); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
@@ -1053,7 +1094,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     if (toolTokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, payload, toolTokenRecord);
                     if (toolTokenRecord) { toolTokenRecord.doneAt = Date.now(); toolTokenRecord.firstOutputAt = toolTokenRecord.doneAt; toolTokenRecords.push(toolTokenRecord); }
                     try {
-                        const extractedTool = extractAiProviderResponse(payload, provider === 'gemini' ? 'gemini' : 'openai');
+                        const extractedTool = extractAiProviderResponse(payload, toolHeaders ? 'anthropic' : provider === 'gemini' ? 'gemini' : 'openai');
                         if (extractedTool && extractedTool.reasoning && extractedTool.reasoning.trim()) toolReasoning.push(extractedTool.reasoning.trim());
                     } catch (error) { console.warn('[MCP] reasoning extract failed', error); }
                     touchReplyProgress();
@@ -1064,6 +1105,21 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                             text: parts.filter(part => part && part.text && !part.thought).map(part => part.text).join(''),
                             assistantMessage,
                             toolCalls: parts.filter(part => part && part.functionCall).map((part, index) => ({ id: `gemini_${Date.now()}_${index}`, name: part.functionCall.name, arguments: part.functionCall.args || {} }))
+                        };
+                    }
+                    if (toolHeaders) {
+                        const blocks = Array.isArray(payload.content) ? payload.content : [];
+                        const calls = blocks.filter(block => block && block.type === 'tool_use').map(block => ({ id: block.id, name: block.name, arguments: block.input || {} }));
+                        const text = blocks.filter(block => block && block.type === 'text').map(block => block.text || '').join('');
+                        return {
+                            text,
+                            assistantMessage: {
+                                role: 'assistant',
+                                content: text,
+                                __anthropicContent: blocks,
+                                ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) } : {})
+                            },
+                            toolCalls: calls
                         };
                     }
                     const assistantMessage = payload.choices?.[0]?.message || {};
