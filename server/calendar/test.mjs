@@ -47,7 +47,7 @@ const fake = http.createServer(async (req, res) => {
     if (req.method === 'PROPFIND' && p === '/123/principal/') return xml('<response><href>/123/principal/</href><propstat><prop><C:calendar-home-set><href xmlns="DAV:">/123/calendars/</href></C:calendar-home-set></prop></propstat></response>');
     if (req.method === 'PROPFIND' && p === '/123/calendars/') return xml(
         '<response><href>/123/calendars/</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response>' +
-        '<response><href>/123/calendars/home/</href><propstat><prop><displayname>日历</displayname><resourcetype><collection/><C:calendar/></resourcetype><C:supported-calendar-component-set><C:comp name="VEVENT"/></C:supported-calendar-component-set></prop></propstat></response>' +
+        '<response><href>/123/calendars/home/</href><propstat><prop><displayname>日历</displayname><resourcetype><collection/><C:calendar/></resourcetype><C:supported-calendar-component-set><C:comp name=\'VEVENT\'/><C:comp name=\'VTODO\'/></C:supported-calendar-component-set></prop></propstat></response>' +
         '<response><href>/123/calendars/tasks/</href><propstat><prop><displayname>提醒事项</displayname><resourcetype><collection/><C:calendar/></resourcetype><C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set></prop></propstat></response>');
     if (req.method === 'REPORT') {
         const [from, to] = [toMs(ms[1]), toMs(ms[2])];

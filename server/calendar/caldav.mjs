@@ -65,7 +65,7 @@ export class CalDavClient {
             const type = first(response, 'resourcetype') || '';
             if (!tagRe('calendar', '').test(type)) continue;
             const components = first(response, 'supported-calendar-component-set');
-            if (components !== null && components.trim() && !/name="VEVENT"/i.test(components)) continue; // 只放提醒事项的那种不要
+            if (components !== null && components.trim() && !/name\s*=\s*["']?VEVENT\b/i.test(components)) continue; // 只放提醒事项的那种不要；iCloud 的属性用单引号
             const href = first(response, 'href');
             if (!href) continue;
             calendars.push({ url: this.resolve(href, l.url), name: xmlDecode(unwrapCdata(first(response, 'displayname') || '')).trim() || '未命名日历' });
