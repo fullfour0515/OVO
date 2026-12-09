@@ -1140,6 +1140,21 @@ async function generateGptImage(prompt, overrideSettings = {}, signal = null) {
         defaultSize = '1024x1024';
     }
     let size = finalSize || defaultSize;
+    // gpt-image 系列对尺寸有硬限制，不合规就直接报错：
+    // gpt-image-1/1.5 只认三档；gpt-image-2 起要 16 的倍数、总像素不少于 655360（576x1024 就不够）
+    {
+        const dim = String(size).match(/^(\d+)x(\d+)$/);
+        if (/gpt-image-1/i.test(model)) {
+            if (!['auto', '1024x1024', '1024x1536', '1536x1024'].includes(size)) {
+                size = dim ? (Number(dim[1]) > Number(dim[2]) ? '1536x1024' : Number(dim[1]) < Number(dim[2]) ? '1024x1536' : '1024x1024') : 'auto';
+            }
+        } else if (/gpt-image-[2-9]/i.test(model) && dim) {
+            let w = Number(dim[1]), h = Number(dim[2]);
+            if (w * h < 655360) { const k = Math.sqrt(655360 / (w * h)); w *= k; h *= k; }
+            w = Math.ceil(w / 16) * 16; h = Math.ceil(h / 16) * 16;
+            size = `${w}x${h}`;
+        }
+    }
     if (faceReference) {
         const dimensions = String(size).match(/^(\d+)x(\d+)$/);
         if (/^gpt-image-1/.test(model)) {
@@ -1191,7 +1206,7 @@ async function generateGptImage(prompt, overrideSettings = {}, signal = null) {
 
     console.log('[GPT Image] 发送生图请求:', { endpoint, model, size, prompt: finalPrompt });
 
-    const response = await fetch(endpoint, {
+    let response = await fetch(endpoint, {
         method: 'POST',
         headers,
         body,
@@ -1199,7 +1214,12 @@ async function generateGptImage(prompt, overrideSettings = {}, signal = null) {
     });
 
     if (!response.ok) {
-        throw await _imageReadError(response, 'GPT 生图');
+        const error = await _imageReadError(response, 'GPT 生图');
+        // 有的 gpt-image 接口不认 response_format，报这个就去掉它再试一次
+        if (!faceReference && /response_format/i.test(error?.message || '')) {
+            response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ model, prompt: finalPrompt, n: 1, size }), signal });
+            if (!response.ok) throw await _imageReadError(response, 'GPT 生图');
+        } else throw error;
     }
 
     const data = await response.json();
