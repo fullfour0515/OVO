@@ -1546,6 +1546,27 @@
     // 完成时只更新已存在的卡片；用户在执行中删除后不能再次写入聊天。
     if (!existingMessage && status !== 'running') return;
     const detail = state.settings.includeResultDetails && result ? JSON.stringify(result, null, 2) : '';
+    // 给之后几轮对话用的调用记录：工具名、参数、返回文字（截短）。卡片只给你看，这条记录会带进上下文，
+    // 不然下一轮他看不到自己调过工具，会以为前面是自己编的。
+    let record;
+    if (status === 'success' || status === 'failed') {
+      let resultText = '';
+      if (result && Array.isArray(result.content)) {
+        resultText = result.content.filter(item => item && item.type === 'text' && typeof item.text === 'string').map(item => item.text).join('\n');
+        const others = result.content.filter(item => item && item.type !== 'text').map(item => item.type);
+        if (others.length) resultText += `${resultText ? '\n' : ''}[另有 ${others.join('、')}]`;
+      }
+      if (!resultText && result && result.structuredContent !== undefined) resultText = JSON.stringify(result.structuredContent);
+      if (!resultText) resultText = activity.summary || '';
+      const limit = 1500;
+      record = {
+        toolName: activity.toolName || '',
+        connectionName: connection.name || '',
+        args: activity.request && typeof activity.request === 'object' ? JSON.stringify(activity.request) : '',
+        ok: status === 'success',
+        result: resultText.length > limit ? `${resultText.slice(0, limit)}…（已截短）` : resultText
+      };
+    }
     const cardData = {
       id: activity.id,
       connectionId: connection.id,
@@ -1555,6 +1576,7 @@
       summary: activity.summary,
       status,
       detail,
+      ...(record ? { record } : {}),
       updatedAt: Date.now()
     };
     if (existingMessage) {

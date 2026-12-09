@@ -90,7 +90,17 @@ function getChatRequestHistory(chat, chatType = 'private') {
 
     // 使用工具函数进行过滤（包含深度克隆、屏蔽过滤、双语修正、状态栏剔除）
     historySlice = filterHistoryForAI(chat, historySlice);
-    // MCP 状态卡只供用户查看，所有模型供应商都不得把它当作聊天上下文。
+    // MCP 状态卡本身不进上下文；完成的调用换成一条简短的调用记录带进去，
+    // 这样之后几轮他还知道自己真的调过什么工具、拿到了什么。
+    historySlice = historySlice.map(m => {
+        const card = m && m.type === 'mcp_activity' && m.mcpActivity;
+        if (!card || !['success', 'failed'].includes(card.status)) return m;
+        // 更新前的旧卡片没有完整记录，用卡片上的摘要补一条，起码他知道自己调过
+        const record = card.record || { toolName: card.toolName || card.title || '', connectionName: card.connectionName || '', args: '', ok: card.status === 'success', result: card.summary || '' };
+        const { type: _type, excludeFromContext: _excluded, mcpActivity: _card, ...rest } = m;
+        const args = record.args && record.args !== '{}' ? `，参数 ${record.args}` : '';
+        return { ...rest, role: 'assistant', content: `[系统记录：这里你实际调用了工具 ${record.connectionName ? `${record.connectionName} · ` : ''}${record.toolName}${args}，${record.ok ? '返回' : '失败'}：${record.result || '（无内容）'}]`, isMcpRecord: true };
+    });
     historySlice = historySlice.filter(m => !m.excludeFromContext && m.type !== 'mcp_activity');
     // 【新增】过滤掉不应进入上下文的消息（如思考过程、被撤回的消息标记等）
     historySlice = historySlice.filter(m => !m.isContextDisabled);
