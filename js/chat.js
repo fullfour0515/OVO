@@ -523,10 +523,18 @@ function setupChatRoom() {
 
                     // 对应的角色/用户 API 开关 + 当前聊天语音开关必须同时打开
                     // 任一未开启则静默忽略，不弹提示
-                    if (!svc || !(isUserMsg ? svc.userConfig.enabled : svc.config.enabled)) return;
+                    // 点了却没声音时说清楚是哪个开关没开
+                    if (!svc) return;
+                    if (!(isUserMsg ? svc.userConfig.enabled : svc.config.enabled)) {
+                        showToast(`没有声音：API 设置 → 语音合成 → ${isUserMsg ? '用户' : '角色'}语音合成的「启用」开关没开`, 4000);
+                        return;
+                    }
                     if (currentChatId && typeof db !== 'undefined' && db.characters) {
                         const _chat = db.characters.find(c => c.id === currentChatId);
-                        if (!_chat || !_chat.ttsConfig || !_chat.ttsConfig.chatTtsEnabled) return;
+                        if (!_chat || !_chat.ttsConfig || !_chat.ttsConfig.chatTtsEnabled) {
+                            showToast('没有声音：这个角色的聊天设置里「启用 TTS 语音」没开', 4000);
+                            return;
+                        }
                     }
 
                     // 当前正在播的就是这条：切换暂停/恢复，避免重复读

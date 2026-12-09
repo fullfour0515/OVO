@@ -781,7 +781,7 @@ const VideoCallModule = {
             this.state.replyAbortController = null;
         }
         this.state.callType = type;
-        this.state.isCallActive = true;
+        this.state.isCallActive = true; this._ttsOffWarned = false;
         document.dispatchEvent(new CustomEvent('ovo-call-audio', { detail: { active: true } }));
         this.state.hasEnteredCallScene = false;
         this.state.seconds = 0;
@@ -2203,18 +2203,19 @@ const VideoCallModule = {
                 return;
             }
 
-            // 两个开关必须同时打开才进行 TTS，任一未开启则静默忽略
-            if (!MinimaxTTSService.config.enabled) return;
-
+            // 两个开关必须同时打开才进行 TTS；没开就说一声哪个没开（通话里只提醒一次）
             const chatId = this.state.currentChat?.id;
+            const _chat = (typeof db !== 'undefined' && db.characters) ? db.characters.find(c => c.id === chatId) : null;
+            const off = !MinimaxTTSService.config.enabled ? 'API 设置 → 语音合成 → 角色语音合成的「启用」开关没开'
+                : (_chat && !_chat.ttsConfig?.chatTtsEnabled) ? '这个角色的聊天设置里「启用 TTS 语音」没开' : '';
+            if (off) {
+                if (!fromAutoPlay || !this._ttsOffWarned) showToast('没有声音：' + off, 4000);
+                if (fromAutoPlay) this._ttsOffWarned = true;
+                return;
+            }
             if (!chatId) {
                 showToast('无法获取角色配置');
                 return;
-            }
-
-            if (typeof db !== 'undefined' && db.characters) {
-                const _chat = db.characters.find(c => c.id === chatId);
-                if (!_chat || !_chat.ttsConfig || !_chat.ttsConfig.chatTtsEnabled) return;
             }
 
             // 两个开关都开了，但 API 配置不完整时才提示
