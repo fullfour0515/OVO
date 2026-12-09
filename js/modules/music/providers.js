@@ -76,6 +76,7 @@
     }
     async function run(type, id, source, options = {}) {
         const choices = options.only ? [get(options.provider)] : candidates(source, type, options.provider), failures = [];
+        let emptySearch = null;
         for (const p of choices) {
             if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError');
             const url = endpoint(p, type, id, source, options.page || 1);
@@ -95,7 +96,8 @@
                 else {
                     const items = list(data).map(r => normalize(r, p, source)).filter(Boolean);
                     if (!items.length) {
-                        if (type === 'search' && (data?.code === 200 || Array.isArray(data))) return { tracks: [], provider: p.id, total: 0 };
+                        // 这家搜不到不代表别家也没有：记下空结果，接着问下一家
+                        if (type === 'search' && (data?.code === 200 || Array.isArray(data))) { emptySearch = emptySearch || { tracks: [], provider: p.id, total: 0 }; failures.push(`${p.name}：没有结果`); continue; }
                         throw new Error(data?.message || data?.msg || '没有获取到歌曲，请检查链接、ID 或音乐服务');
                     }
                     value = { tracks: items, provider: p.id, total: data?.result?.songCount || data?.playlist?.trackCount || items.length, name: C.text(data?.playlist?.name || data?.data?.name || '', 100) };
@@ -104,6 +106,7 @@
                 return value;
             } catch (e) { if (e.name === 'AbortError') throw e; failures.push(`${p.name}：${e.message}`); }
         }
+        if (emptySearch) return emptySearch;
         throw new Error(failures.join('；').slice(0, 450));
     }
     window.MusicProviders = { presets, all, get, endpoint, normalize, run, candidates, request };

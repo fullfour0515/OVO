@@ -43,7 +43,11 @@
             + (ui.searchLoading ? '<div class="music-loading" role="status">正在搜索…</div>' : ui.more ? '<button type="button" class="sp-outline music-load-more" data-music-action="search-more">加载更多</button>' : '');
     }
     function renderSearch() {
-        const sources = P.get(db.musicSettings.provider).sources || ['netease'];
+        const selected = P.get(db.musicSettings.provider);
+        // 开着备用服务时，别家能搜的曲库也列出来（QQ、酷我、酷狗…），选了就由能搜它的服务去搜
+        const sources = db.musicSettings.fallback === false ? (selected.sources || ['netease'])
+            : [...new Set([...(selected.sources || []), ...P.all().filter(p => !p.key && p.id !== 'jerry' && p.search !== false).flatMap(p => p.sources || [])])].filter(s => s !== 'local');
+        if (!sources.length) sources.push('netease');
         return titleBar('搜索', ib('settings', 'settings', '音乐服务设置')) + `<form id="music-search-form" class="sp-search"><label class="sp-searchbox">${icon('search')}<input id="music-query" type="search" value="${e(ui.query)}" placeholder="想播放什么？" aria-label="搜索歌曲、歌手或专辑" autocomplete="off"><button type="submit" class="music-search-submit">搜索</button></label><div class="sp-search-source"><label for="music-source">搜索曲库</label><select id="music-source" class="sp-source">${sources.map(s => `<option value="${s}" ${db.musicSettings.source === s ? 'selected' : ''}>${platforms[s] || s}</option>`).join('')}</select></div></form><div id="music-search-results" aria-live="polite">${searchResults()}</div>`;
     }
     function renderLibrary() {
