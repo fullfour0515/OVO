@@ -410,6 +410,16 @@ const VideoCallModule = {
         if (!chat.callHistory) chat.callHistory = [];
         chat.callHistory.push(callRecord);
 
+        if (this._isPrivateChat(chat)) {
+            this._writeCallIntoChat(chat, { context: callRecord.context, seconds: callRecord.duration, callType: callRecord.type, startTime: callRecord.startTime, interrupted: true });
+            if (typeof saveData === 'function') await saveData();
+            if (typeof renderMessages === 'function' && typeof currentChatId !== 'undefined' && currentChatId === chat.id) {
+                renderMessages(false, true);
+            }
+            if (typeof showToast === 'function') showToast('已把中断的通话写回聊天');
+            return;
+        }
+
         const summaryMsg = {
             id: `msg_${Date.now()}_${Math.random()}`,
             role: 'assistant',
@@ -757,6 +767,7 @@ const VideoCallModule = {
             if (typeof renderMessages === 'function' && typeof currentChatId !== 'undefined' && currentChatId === chat.id) {
                 renderMessages(false, true);
             }
+            if (this._isPrivateChat(chat)) this._askForReply(chat);
         }
         
         this.state.incomingChat = null;
@@ -936,6 +947,7 @@ const VideoCallModule = {
         if (!this.state.isCallActive) return;
 
         this.state.hasEnteredCallScene = true;
+        this._pushCallEvent(this.state.currentChat, `[${this.state.callType === 'video' ? '视频' : '语音'}通话已接通]`);
 
         const loadingScene = document.getElementById('vc-scene-loading');
         const callScene = document.getElementById('vc-scene-call');
@@ -1556,6 +1568,7 @@ const VideoCallModule = {
     },
 
     endCall: async function(isLoading = false) {
+        const wasActive = this.state.isCallActive;
         this._clearInterruptData();
         this.state.replyRequestId += 1;
         if (this.state.replyAbortController) {
@@ -1567,6 +1580,7 @@ const VideoCallModule = {
         this.state.isCallActive = false;
         document.dispatchEvent(new CustomEvent('ovo-call-audio', { detail: { active: false } }));
         this.state.isMinimized = false;
+        const wasConnected = this.state.hasEnteredCallScene;
         this.state.hasEnteredCallScene = false;
 
         this.stopRingSound();
@@ -1625,6 +1639,36 @@ const VideoCallModule = {
         
         document.getElementById('vc-status-main').style.color = "rgba(255,255,255,0.9)";
 
+        // 私聊：通话原话按普通气泡写进聊天，前后各一条系统提示，挂断后他接着回
+        if (this._isPrivateChat(this.state.currentChat)) {
+            if (!wasActive) return; // 已经挂过了，别再写一遍
+            const chat = this.state.currentChat;
+            const typeText = this.state.callType === 'video' ? '视频' : '语音';
+            if (wasConnected || this.state.currentCallContext.length > 0) {
+                const callRecord = {
+                    id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+                    startTime: this.state.startTime,
+                    duration: this.state.seconds,
+                    type: this.state.callType,
+                    context: [...this.state.currentCallContext],
+                    summary: ""
+                };
+                this.state.currentCallContext = [];
+                if (!chat.callHistory) chat.callHistory = [];
+                chat.callHistory.push(callRecord);
+                this._writeCallIntoChat(chat, { context: callRecord.context, seconds: callRecord.duration, callType: callRecord.type, startTime: callRecord.startTime });
+            } else {
+                const myName = chat.myName || '我';
+                this._pushCallEvent(chat, `[${myName}取消了${typeText}通话]`, false);
+            }
+            await saveData();
+            if (typeof renderMessages === 'function' && typeof currentChatId !== 'undefined' && currentChatId === chat.id) {
+                renderMessages(false, true);
+            }
+            this._askForReply(chat);
+            return;
+        }
+
         if (this.state.currentCallContext.length > 0) {
             const startTimeDate = new Date(this.state.startTime);
             const dateStr = `${startTimeDate.getFullYear()}/${startTimeDate.getMonth()+1}/${startTimeDate.getDate()} ${startTimeDate.getHours().toString().padStart(2,'0')}:${startTimeDate.getMinutes().toString().padStart(2,'0')}`;
@@ -1678,6 +1722,78 @@ const VideoCallModule = {
                 });
             }
         }
+    },
+
+    // --- 通话写回聊天（私聊） ---
+    _isPrivateChat: function(chat) {
+        return !!chat && !Array.isArray(chat.members) && Array.isArray(db.characters) && db.characters.includes(chat);
+    },
+
+    _pushCallEvent: function(chat, content, save = true) {
+        if (!this._isPrivateChat(chat)) return null;
+        const message = {
+            id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            role: 'system',
+            content,
+            parts: [{ type: 'text', text: content }],
+            timestamp: Date.now(),
+            isCallEvent: true
+        };
+        chat.history.push(message);
+        if (save) {
+            Promise.resolve(saveData()).then(() => {
+                if (typeof renderMessages === 'function' && typeof currentChatId !== 'undefined' && currentChatId === chat.id) renderMessages(false, true);
+            });
+        }
+        return message;
+    },
+
+    // 通话里的每一句按普通气泡进聊天：说的话原样，画面/环境音放在括号里
+    _writeCallIntoChat: function(chat, { context, seconds, callType, startTime, interrupted = false }) {
+        const myName = chat.myName || '我';
+        const charName = chat.realName || chat.name;
+        const callId = `call_${startTime}`;
+        let last = Number(startTime) || Date.now();
+        const connected = (chat.history || []).find(m => m.isCallEvent && !m.callId && m.timestamp >= last - 60000 && /通话已接通/.test(m.content));
+        if (connected) { connected.callId = callId; last = Math.max(last, connected.timestamp); }
+        (context || []).forEach(item => {
+            const text = String(item.content || '').trim();
+            if (!text) return;
+            const isAi = item.role === 'ai';
+            const body = item.type === 'visual' ? `（${text}）` : text;
+            const content = `[${isAi ? charName : myName}的消息：${body}]`;
+            const ts = Math.max(last + 1, Number(item.timestamp) || 0);
+            last = ts;
+            chat.history.push({
+                id: `msg_${ts}_${Math.random().toString(36).slice(2, 8)}`,
+                role: isAi ? 'assistant' : 'user',
+                content,
+                parts: [{ type: 'text', text: content }],
+                timestamp: ts,
+                callId
+            });
+        });
+        const typeText = callType === 'video' ? '视频' : '语音';
+        const endContent = `[${typeText}通话结束，通话时长 ${this.formatDuration(seconds || 0)}${interrupted ? '（中途断开）' : ''}]`;
+        const endTs = Math.max(last + 1, Date.now());
+        chat.history.push({
+            id: `msg_${endTs}_${Math.random().toString(36).slice(2, 8)}`,
+            role: 'system',
+            content: endContent,
+            parts: [{ type: 'text', text: endContent }],
+            timestamp: endTs,
+            isCallEvent: true,
+            callId
+        });
+    },
+
+    // 挂断/拒接/取消以后，让他接着回一条
+    _askForReply: function(chat) {
+        if (!chat || typeof getAiReply !== 'function') return;
+        const background = typeof currentChatId === 'undefined' || currentChatId !== chat.id;
+        setTimeout(() => {
+            try { getAiReply(chat.id, 'private', background); } catch (e) { console.warn('[VideoCall] 挂断后回复失败', e); }
+        }, 600);
     },
 
     // --- 历史记录相关 (重构版 - iOS 风格 + 长按删除) ---
