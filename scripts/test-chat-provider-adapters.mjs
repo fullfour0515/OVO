@@ -102,6 +102,106 @@ vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/chat-ai/response-and
 }
 
 {
+    // 推理方言：四个 Anthropic 方言 × 多档，形状逐项对 Kelivo reasoning_dialects.dart 的 writer
+    const anthropicSettings = {
+        url: 'https://api.anthropic.test', key: 'secret', model: 'claude-opus-4-6', apiProtocol: 'anthropic', provider: 'claude'
+    };
+    const plain = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    const ask = thinking => context.prepareAiProviderRequest(anthropicSettings, {
+        model: 'claude-opus-4-6', messages: [{ role: 'user', content: '你好' }], __ovoThinking: thinking
+    }, { 'Content-Type': 'application/json' }, '', false).body;
+
+    // Anthropic budget（默认方言）：显式档位走阶梯 budget；没传 dialect 与显式传 budget 同形
+    const budgetLow = ask({ enabled: true, effort: 'low', dialect: 'anthropicBudget' });
+    assert.deepEqual(plain(budgetLow.thinking), { type: 'enabled', budget_tokens: 1024 });
+    assert.equal(budgetLow.output_config, undefined);
+    const budgetMax = ask({ enabled: true, effort: 'max' });
+    assert.deepEqual(plain(budgetMax.thinking), { type: 'enabled', budget_tokens: 32000 });
+    assert.ok(budgetMax.max_tokens >= 32000 + 1024);
+    const budgetMinimal = ask({ enabled: true, effort: 'minimal', dialect: 'anthropicBudget' });
+    assert.deepEqual(plain(budgetMinimal.thinking), { type: 'enabled', budget_tokens: 1024 }); // 512 钳到 1024 下限
+    const budgetAuto = ask({ enabled: true, effort: 'auto', dialect: 'anthropicBudget' });
+    assert.equal(budgetAuto.thinking, undefined);
+    assert.equal(budgetAuto.output_config, undefined);
+
+    // Anthropic adaptive effort：adaptive + summarized；显式档位带 output_config.effort=档位名
+    const adaptiveHigh = ask({ enabled: true, effort: 'high', dialect: 'anthropicAdaptiveEffort' });
+    assert.deepEqual(plain(adaptiveHigh.thinking), { type: 'adaptive', display: 'summarized' });
+    assert.deepEqual(plain(adaptiveHigh.output_config), { effort: 'high' });
+    const adaptiveMax = ask({ enabled: true, effort: 'max', dialect: 'anthropicAdaptiveEffort' });
+    assert.deepEqual(plain(adaptiveMax.thinking), { type: 'adaptive', display: 'summarized' });
+    assert.deepEqual(plain(adaptiveMax.output_config), { effort: 'max' });
+    const adaptiveAuto = ask({ enabled: true, effort: 'auto', dialect: 'anthropicAdaptiveEffort' });
+    assert.deepEqual(plain(adaptiveAuto.thinking), { type: 'adaptive', display: 'summarized' }); // auto 只落表面标记
+    assert.equal(adaptiveAuto.output_config, undefined);
+
+    // Anthropic adaptive / between_tools：显式档位与 adaptive 同形
+    const betweenLow = ask({ enabled: true, effort: 'low', dialect: 'anthropicBetweenTools' });
+    assert.deepEqual(plain(betweenLow.thinking), { type: 'adaptive', display: 'summarized' });
+    assert.deepEqual(plain(betweenLow.output_config), { effort: 'low' });
+    const betweenXhigh = ask({ enabled: true, effort: 'xhigh', dialect: 'anthropicBetweenTools' });
+    assert.deepEqual(plain(betweenXhigh.thinking), { type: 'adaptive', display: 'summarized' });
+    assert.deepEqual(plain(betweenXhigh.output_config), { effort: 'xhigh' });
+
+    // Anthropic effort：thinking={type:'enabled'} 不带 budget_tokens + output_config.effort
+    const effortMedium = ask({ enabled: true, effort: 'medium', dialect: 'anthropicEffort' });
+    assert.deepEqual(plain(effortMedium.thinking), { type: 'enabled' });
+    assert.deepEqual(plain(effortMedium.output_config), { effort: 'medium' });
+    const effortMinimal = ask({ enabled: true, effort: 'minimal', dialect: 'anthropicEffort' });
+    assert.deepEqual(plain(effortMinimal.thinking), { type: 'enabled' });
+    assert.deepEqual(plain(effortMinimal.output_config), { effort: 'minimal' });
+    const effortAuto = ask({ enabled: true, effort: 'auto', dialect: 'anthropicEffort' });
+    assert.equal(effortAuto.thinking, undefined);
+    assert.equal(effortAuto.output_config, undefined);
+
+    // 「无」：任何档位都不发思考参数；关闭时任何方言都不发（OVO 压制语义）
+    const noneMax = ask({ enabled: true, effort: 'max', dialect: 'none' });
+    assert.equal(noneMax.thinking, undefined);
+    assert.equal(noneMax.output_config, undefined);
+    const disabledAdaptive = ask({ enabled: false, effort: 'max', dialect: 'anthropicAdaptiveEffort' });
+    assert.equal(disabledAdaptive.thinking, undefined);
+    assert.equal(disabledAdaptive.output_config, undefined);
+}
+
+{
+    // 其他协议的方言落点：Gemini budget / OpenAI effort / OpenRouter / Qwen；默认行为不许变
+    const geminiSettings = {
+        url: 'https://generativelanguage.googleapis.com', key: 'secret', model: 'gemini-2.5-flash', apiProtocol: 'gemini', provider: 'gemini'
+    };
+    const askGemini = thinking => context.prepareAiProviderRequest(geminiSettings, {
+        messages: [{ role: 'user', content: '你好' }], __ovoThinking: thinking
+    }, { 'Content-Type': 'application/json' }, '', false).body;
+    // Kelivo _writeGeminiBudget：阶梯原值（不钳 1024），带 includeThoughts
+    const plainG = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    assert.deepEqual(plainG(askGemini({ enabled: true, effort: 'high', dialect: 'geminiThinkingBudget' }).generationConfig.thinkingConfig),
+        { includeThoughts: true, thinkingBudget: 8192 });
+    assert.deepEqual(plainG(askGemini({ enabled: true, effort: 'auto', dialect: 'geminiThinkingBudget' }).generationConfig.thinkingConfig),
+        { includeThoughts: true });
+    assert.deepEqual(plainG(askGemini({ enabled: false, effort: 'high', dialect: 'geminiThinkingBudget' }).generationConfig.thinkingConfig),
+        { includeThoughts: false, thinkingBudget: 0 });
+    assert.equal(askGemini({ enabled: true, effort: 'max', dialect: 'none' }).generationConfig.thinkingConfig, undefined);
+    // 默认方言下 Gemini 2.x 旧路径不变（旧 budget 表）
+    assert.deepEqual(plainG(askGemini({ enabled: true, effort: 'max' }).generationConfig.thinkingConfig),
+        { thinkingBudget: 16384, includeThoughts: true });
+
+    const openaiSettings = { url: 'https://api.openai.test', key: 'secret', model: 'gpt-test', provider: 'newapi' };
+    const askOpenAi = thinking => context.prepareAiProviderRequest(openaiSettings, {
+        model: 'gpt-test', messages: [{ role: 'user', content: '你好' }], __ovoThinking: thinking
+    }, { 'Content-Type': 'application/json' }, '', false).body;
+    assert.equal(askOpenAi({ enabled: true, effort: 'high', dialect: 'openaiReasoningEffort' }).reasoning_effort, 'high');
+    assert.equal(askOpenAi({ enabled: true, effort: 'high' }).reasoning_effort, 'high'); // 默认行为不变
+    const orBody = askOpenAi({ enabled: true, effort: 'low', dialect: 'openrouterReasoning' });
+    assert.deepEqual(plainG(orBody.reasoning), { effort: 'low' });
+    assert.equal(orBody.reasoning_effort, undefined);
+    const qwenBody = askOpenAi({ enabled: true, effort: 'medium', dialect: 'qwenEnableThinking' });
+    assert.equal(qwenBody.enable_thinking, true);
+    assert.equal(qwenBody.thinking_budget, 4096);
+    const noneBody = askOpenAi({ enabled: true, effort: 'max', dialect: 'none' });
+    assert.equal(noneBody.reasoning_effort, undefined);
+    assert.equal(noneBody.reasoning, undefined);
+}
+
+{
     const extracted = context.extractAiProviderResponse({ choices: [{ message: { content: '回答', reasoning_content: '推理' } }] }, 'deepseek');
     assert.equal(extracted.content, '回答');
     assert.equal(extracted.reasoning, '推理');

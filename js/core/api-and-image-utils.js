@@ -700,26 +700,71 @@ function normalizeNativeEffort(effort) {
     return NATIVE_EFFORT_ALIASES[key] || 'auto';
 }
 
+// 推理方言：取值与 Kelivo 的 ReasoningDialect 枚举同名（reasoning_dialects.dart）。
+// 设置里没存方言字段（旧设置）或值不认识时一律按 anthropicBudget 读——她现有的
+// 小克线路升级后行为零变化。openaiResponsesReasoning 不在此列：OVO 没有
+// Responses 传输路径，列出来也实现不了，不摆。
+const NATIVE_DIALECTS = ['none', 'openaiReasoningEffort', 'openrouterReasoning', 'anthropicBudget', 'anthropicAdaptiveEffort', 'anthropicBetweenTools', 'anthropicEffort', 'geminiThinkingBudget', 'geminiThinkingLevel', 'qwenEnableThinking'];
+function normalizeNativeDialect(dialect) {
+    const key = String(dialect || '').trim();
+    return NATIVE_DIALECTS.includes(key) ? key : 'anthropicBudget';
+}
+
 function applyNativeThinkingConfig(body, protocol, model, thinking) {
     if (!thinking || typeof thinking !== 'object') return;
     const enabled = thinking.enabled !== false;
     const effort = normalizeNativeEffort(thinking.effort);
+    const dialect = normalizeNativeDialect(thinking.dialect);
     if (protocol === 'anthropic') {
-        // Anthropic 一律走 budget 形态（与 Kelivo 的 Anthropic budget 方言一致），
-        // 不再对新模型发 adaptive + output_config.effort。
+        // 照 Kelivo applyReasoning：写方言形状前先清掉方言拥有的键（thinking / output_config）。
+        delete body.thinking;
         delete body.output_config;
-        if (!enabled || effort === 'auto') {
-            // auto = 不思考：不发 thinking 字段
-            delete body.thinking;
+        if (!enabled || dialect === 'none') {
+            // 关闭（OVO 的压制语义，沿用现状）或方言「无」：不发任何思考参数
+            return;
+        }
+        if (dialect === 'anthropicAdaptiveEffort' || dialect === 'anthropicBetweenTools') {
+            // Kelivo _writeAnthropicAdaptive：thinking={type:'adaptive', display:'summarized'}，
+            // 显式档位再加 output_config={effort: 档位名}；auto 只落 adaptive 标记、不带 effort
+            // （_writeAutoSurfaceFlags）。between_tools 与 adaptive 的差别只在 Kelivo 的 off 档
+            // （写 type:'between_tools'），OVO 阶梯没有 off 档，故显式档位下两者同形。
+            body.thinking = { type: 'adaptive', display: 'summarized' };
+            if (effort !== 'auto') body.output_config = { effort };
+        } else if (dialect === 'anthropicEffort') {
+            // Kelivo _writeAnthropicEffort：thinking={type:'enabled'}（不带 budget_tokens）
+            // + output_config={effort: 档位名}；auto 不写任何东西。
+            if (effort !== 'auto') {
+                body.thinking = { type: 'enabled' };
+                body.output_config = { effort };
+            }
         } else {
-            const budget_tokens = Math.max(NATIVE_EFFORT_BUDGETS[effort] || 4096, 1024);
-            body.thinking = { type: 'enabled', budget_tokens };
-            body.max_tokens = Math.max(body.max_tokens || 4096, budget_tokens + 1024);
+            // anthropicBudget（默认；选中其他协议族的方言时也落回本协议的规范方言）：
+            // Kelivo _writeAnthropicBudget：thinking={type:'enabled', budget_tokens}，
+            // budget 取阶梯值并钳到 1024 下限；auto = 不思考，不发字段。
+            if (effort !== 'auto') {
+                const budget_tokens = Math.max(NATIVE_EFFORT_BUDGETS[effort] || 4096, 1024);
+                body.thinking = { type: 'enabled', budget_tokens };
+                body.max_tokens = Math.max(body.max_tokens || 4096, budget_tokens + 1024);
+            }
         }
     } else if (protocol === 'gemini') {
+        body.generationConfig ||= {};
+        if (dialect === 'none') {
+            // 方言「无」：不发任何思考参数
+            delete body.generationConfig.thinkingConfig;
+            return;
+        }
+        if (dialect === 'geminiThinkingBudget') {
+            // Kelivo _writeGeminiBudget：显式档位发阶梯 budget（Gemini 侧不钳 1024）；
+            // auto 只发 includeThoughts；关闭发 thinkingBudget 0。
+            if (!enabled) body.generationConfig.thinkingConfig = { includeThoughts: false, thinkingBudget: 0 };
+            else if (effort === 'auto') body.generationConfig.thinkingConfig = { includeThoughts: true };
+            else body.generationConfig.thinkingConfig = { includeThoughts: true, thinkingBudget: NATIVE_EFFORT_BUDGETS[effort] ?? 4096 };
+            return;
+        }
+        // 其余方言（含默认 anthropicBudget 与 geminiThinkingLevel）沿用原有 Gemini 路径：
         // Gemini 的等级表没有「极高」，就近落到「高」（其余档位与改动前一致）
         const gEffort = effort === 'xhigh' ? 'high' : effort;
-        body.generationConfig ||= {};
         const isGemini3 = /gemini-3/i.test(model || '');
         if (isGemini3) {
             if (enabled && gEffort === 'auto') {
@@ -746,9 +791,36 @@ function applyNativeThinkingConfig(body, protocol, model, thinking) {
             body.generationConfig.thinkingConfig = enabled ? (gEffort === 'auto' ? { includeThoughts: true } : { thinkingBudget: budgets[gEffort] ?? 4096, includeThoughts: true }) : { thinkingBudget: 0 };
         }
     } else if (protocol === 'deepseek') {
+        if (dialect === 'none') {
+            delete body.thinking;
+            delete body.reasoning_effort;
+            return;
+        }
         body.thinking = { type: enabled ? 'enabled' : 'disabled' };
         if (enabled && effort !== 'auto') body.reasoning_effort = effort === 'xhigh' ? 'high' : effort;
+    } else if (dialect === 'none') {
+        // 方言「无」：清掉一切思考参数
+        delete body.reasoning_effort;
+        delete body.reasoning;
+        delete body.enable_thinking;
+        delete body.thinking_budget;
+    } else if (dialect === 'openrouterReasoning') {
+        // Kelivo _writeOpenRouter：显式档位 reasoning={effort: 档位名}（OVO 的兼容层
+        // 服务端多为带 levels 的模型形状）；auto 只落 reasoning.enabled 表面标记。
+        delete body.reasoning_effort;
+        if (enabled && effort !== 'auto') body.reasoning = { effort };
+        else if (enabled && !body.reasoning) body.reasoning = { enabled: true };
+    } else if (dialect === 'qwenEnableThinking') {
+        // Kelivo _writeQwen（canDisable 形）：显式档位 enable_thinking=true 并带
+        // 阶梯 thinking_budget；auto 不写。
+        delete body.reasoning_effort;
+        if (enabled && effort !== 'auto') {
+            body.enable_thinking = true;
+            body.thinking_budget = NATIVE_EFFORT_BUDGETS[effort] || 4096;
+        }
     } else if (enabled && effort !== 'auto') body.reasoning_effort = effort;
+    // openaiReasoningEffort 与其余跨协议族方言落到上面最后一行：
+    // Kelivo _writeOpenAi（chat 形状）显式档位就是 reasoning_effort=档位名，与原行为一致。
 }
 
 function parseApiStopSequences(value) {

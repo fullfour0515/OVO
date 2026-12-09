@@ -337,7 +337,7 @@ function loadCotSettings() {
 }
 
 const COT_POLICY_FIELDS = {
-    runMode: 'cot-run-mode', nativeEffort: 'cot-native-effort', nativeFailure: 'cot-native-failure', prefillMode: 'cot-prefill-mode',
+    runMode: 'cot-run-mode', nativeEffort: 'cot-native-effort', nativeDialect: 'cot-native-dialect', nativeFailure: 'cot-native-failure', prefillMode: 'cot-prefill-mode',
     triggerMode: 'cot-trigger-mode', triggerContent: 'cot-trigger-content', prefillContent: 'cot-prefill-content',
     simulatedPrefillContent: 'cot-simulated-prefill-content', tagMode: 'cot-tag-mode', tagStart: 'cot-tag-start',
     tagEnd: 'cot-tag-end', prefillFailure: 'cot-prefill-failure', displayMode: 'cot-display-mode'
@@ -350,7 +350,10 @@ function loadCotModePolicy() {
     Object.entries(COT_POLICY_FIELDS).forEach(([key, id]) => {
         const input = document.getElementById(id);
         if (!input) return;
-        input.value = key === 'nativeEffort' ? (legacyEfforts[policy[key]] || policy[key] || '') : (policy[key] || '');
+        // 推理方言：旧设置没有这个字段时按 anthropicBudget 读（与组装层 normalizeNativeDialect 同口径）
+        input.value = key === 'nativeEffort' ? (legacyEfforts[policy[key]] || policy[key] || '')
+            : key === 'nativeDialect' ? (typeof normalizeNativeDialect === 'function' ? normalizeNativeDialect(policy[key]) : (policy[key] || 'anthropicBudget'))
+            : (policy[key] || '');
     });
     const quick = document.getElementById('cot-quick-reply-switch');
     if (quick) quick.checked = !!db.apiSettings?.quickReplyEnabled;
@@ -1116,7 +1119,7 @@ async function applyConfiguredCotPolicy(originalMessages, context = {}) {
         return { messages, nativeThinking, displayMode: policy.displayMode || '', tagMode: policy.tagMode || '', tagStart: policy.tagStart || '', tagEnd: policy.tagEnd || '' };
     }
 
-    let nativeThinking = usesNative ? { enabled: !quick, effort: policy.nativeEffort || 'auto' } : { enabled: false };
+    let nativeThinking = usesNative ? { enabled: !quick, effort: policy.nativeEffort || 'auto', dialect: typeof normalizeNativeDialect === 'function' ? normalizeNativeDialect(policy.nativeDialect) : 'anthropicBudget' } : { enabled: false };
     if (usesPreset && context.cotEnabled) {
         const preset = (db.cotPresets || []).find(item => item.id === context.presetId);
         const eligible = (preset?.items || []).filter(item => {

@@ -394,6 +394,23 @@
                             </div>
                         </div>
                         <div class="kkt-item cot-config-row">
+                            <div class="kkt-item-label">推理方言<p>思考参数按哪套形状发送，照 Kelivo 的方言</p></div>
+                            <div class="kkt-item-control">
+                                <select id="cot-native-dialect" class="cot-compact-select">
+                                    <option value="none">无</option>
+                                    <option value="openaiReasoningEffort">OpenAI reasoning effort</option>
+                                    <option value="openrouterReasoning">OpenRouter reasoning</option>
+                                    <option value="anthropicBudget">Anthropic budget</option>
+                                    <option value="anthropicAdaptiveEffort">Anthropic adaptive effort</option>
+                                    <option value="anthropicBetweenTools">Anthropic adaptive / between_tools</option>
+                                    <option value="anthropicEffort">Anthropic effort</option>
+                                    <option value="geminiThinkingBudget">Gemini thinking budget</option>
+                                    <option value="geminiThinkingLevel">Gemini thinking level</option>
+                                    <option value="qwenEnableThinking">Qwen enable thinking</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="kkt-item cot-config-row">
                             <div class="kkt-item-label">思考参数不兼容时<p>例如部分 Gemini Flash 不支持“最低”</p></div>
                             <div class="kkt-item-control">
                                 <select id="cot-native-failure" class="cot-compact-select">
