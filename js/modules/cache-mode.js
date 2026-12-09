@@ -70,7 +70,9 @@
         if (!enabled() || chatType !== 'private' || !msg || msg.role !== 'user') return '';
         if (nextMsg && nextMsg.role === 'user') return '';
         if (!msg.timestamp) return '';
-        return `\n\n${msg.cacheEnv ? msg.cacheEnv + '\n' : ''}${timeTag(msg.timestamp, chat)}`;
+        // 一起听的歌词每秒都在变，放进系统提示词会让整段缓存作废，所以只挂在这次请求的最后一条用户消息后面，不存。
+        const listening = !nextMsg && window.OvoMusicTogether ? window.OvoMusicTogether.prompt(chat) : '';
+        return `\n\n${msg.cacheEnv ? msg.cacheEnv + '\n' : ''}${timeTag(msg.timestamp, chat)}${listening ? '\n\n' + listening : ''}`;
     }
 
     // 天气变了才记到这轮最后一条用户消息上；记过的消息不再改。

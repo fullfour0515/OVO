@@ -717,7 +717,8 @@ function generatePrivateSystemPromptBase(character, opts) {
     }
 
     // 一起听：正在放的歌、附近歌词、播放列表和歌单，他可以 [切歌：歌名]
-    if (window.OvoMusicTogether) {
+    // 缓存友好模式开着时改由 OvoCacheMode.suffixFor 挂到最后一条用户消息后面。
+    if (window.OvoMusicTogether && !(window.OvoCacheMode && window.OvoCacheMode.enabled())) {
         const listening = window.OvoMusicTogether.prompt(character);
         if (listening) prompt += `\n${listening}\n\n`;
     }
