@@ -1,0 +1,122 @@
+// 自测：纯函数向量 + 编码自洽 + 服务冒烟（不碰真实账号、不发真实登录）。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { xxhash64Hex } from './xxhash64.mjs';
+import {
+    SYSTEM_INSTRUCTION, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
+    encodeClaudeOAuthRequest, parseAuthorizationCode,
+} from './claude-oauth.mjs';
+import { createOAuthServer, CredentialStore } from './server.mjs';
+
+// 1) XXHash64 已知向量（含 cch 用的种子）
+assert.equal(xxhash64Hex('', 0n), 'ef46db3751d8e999');
+assert.equal(xxhash64Hex('abc', 0n), '44bc2cf5ad770999');
+assert.equal(xxhash64Hex('x'.repeat(100), 0n), '92f0de5a88a3c094');
+assert.equal(xxhash64Hex('hello world', 0x4d659218e32a3268n), '6626964767a58cef');
+console.log('✓ XXHash64 向量');
+
+// 2) 授权码解析
+assert.equal(parseAuthorizationCode('ABC123#state-x', 'state-x'), 'ABC123');
+assert.equal(parseAuthorizationCode('https://localhost:54545/callback?code=ABC123&state=state-x', 'state-x'), 'ABC123');
+assert.equal(parseAuthorizationCode('code=ABC123&state=state-x', 'state-x'), 'ABC123');
+assert.equal(parseAuthorizationCode('ABC123', 'state-x'), 'ABC123');
+assert.equal(parseAuthorizationCode('ABC123#other', 'state-x'), null);
+assert.equal(parseAuthorizationCode('  ', 'state-x'), null);
+console.log('✓ 授权码解析');
+
+// 3) deviceId 派生（独立拼串核对）
+const expectV2 = createHash('sha256').update('omp-claude-device-id-v2\u0000inst-1\u0000acc-1', 'utf8').digest('hex');
+assert.equal(claudeOAuthDeviceId('inst-1', 'acc-1'), expectV2);
+const expectV1 = createHash('sha256').update('omp-claude-device-id-v1:inst-1', 'utf8').digest('hex');
+assert.equal(claudeOAuthDeviceId('inst-1', null), expectV1);
+console.log('✓ deviceId 派生');
+
+// 4) 请求编码：指纹、cch 自洽、工具名前缀、metadata、钳制、键序
+const credentials = {
+    accessToken: 'test-access', refreshToken: 'test-refresh',
+    expiresAt: new Date(Date.now() + 3600e3).toISOString(),
+    sessionId: 'sess-0001', accountId: '123e4567-e89b-12d3-a456-426614174000',
+    email: null, plan: null, deviceId: 'd'.repeat(64), installId: 'inst-1',
+    organizationId: null, organizationName: null, requiresLogin: false,
+};
+const headers = claudeOAuthHeaders(credentials);
+const body = {
+    model: 'claude-opus-4-6',
+    messages: [{ role: 'user', content: 'hello world, this is a fingerprint test' }],
+    system: 'You are someone.',
+    max_tokens: 100000,
+    tools: [{ name: 'get_weather', description: 'x', input_schema: { type: 'object' } }],
+    stream: true,
+};
+applyOutputLimits(body); // 对齐 Kelivo：builder 先钳制，拦截器再签名
+const encoded = encodeClaudeOAuthRequest(body, credentials, headers, credentials.sessionId);
+const parsed = JSON.parse(encoded);
+assert.deepEqual(Object.keys(parsed).slice(0, 6), ['model', 'system', 'messages', 'tools', 'metadata', 'max_tokens']);
+assert.match(parsed.system[0].text, /^x-anthropic-billing-header: cc_version=2\.1\.326\.[0-9a-f]{3}; cc_entrypoint=cli; cch=[0-9a-f]{5};$/);
+assert.equal(parsed.system[1].text, SYSTEM_INSTRUCTION);
+assert.equal(parsed.system[1].cache_control.ttl, '1h');
+assert.equal(parsed.system[2].text, 'You are someone.');
+assert.equal(parsed.tools[0].name, '_get_weather');
+assert.equal(parsed.tools[0].cache_control.ttl, '1h');
+assert.equal(parsed.max_tokens, 64000);
+const userId = JSON.parse(parsed.metadata.user_id);
+assert.equal(userId.device_id, 'd'.repeat(64));
+assert.equal(userId.session_id, 'sess-0001');
+assert.equal(userId.account_uuid, credentials.accountId);
+assert.equal(headers['X-Claude-Code-Session-Id'], 'sess-0001');
+assert.ok(headers['anthropic-beta'].includes('extended-cache-ttl-2025-04-11'));
+assert.ok(!headers['anthropic-beta'].includes('context-1m-2025-08-07'));
+// cch 自洽：把 cch 还原成 00000 重算摘要，末 5 位必须等于嵌进去的值
+const embedded = /cch=([0-9a-f]{5});/.exec(encoded)[1];
+const zeroed = encoded.replace(`cch=${embedded};`, 'cch=00000;');
+assert.equal(xxhash64Hex(zeroed, 0x4d659218e32a3268n).slice(-5), embedded);
+console.log('✓ 请求编码与 cch 自洽');
+
+// 5) 服务冒烟：未登录路径（不调 Anthropic）
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-oauth-test-'));
+const server = createOAuthServer({
+    panelToken: 'test-panel-token',
+    allowedOrigins: ['https://example.github.io'],
+    proxyUrl: 'http://127.0.0.1:18799',
+    store: new CredentialStore(path.join(dir, 'credentials.json')),
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+const auth = { Authorization: 'Bearer test-panel-token' };
+try {
+    let res = await fetch(`${base}/oauth/status`);
+    assert.equal(res.status, 401);
+    res = await fetch(`${base}/oauth/status`, { headers: auth });
+    assert.deepEqual(await res.json(), { loggedIn: false });
+    res = await fetch(`${base}/oauth/start`, { method: 'POST', headers: { ...auth, Origin: 'https://example.github.io' } });
+    assert.equal(res.status, 200);
+    const { url } = await res.json();
+    const authorize = new URL(url);
+    assert.equal(authorize.origin + authorize.pathname, 'https://claude.ai/oauth/authorize');
+    assert.equal(authorize.searchParams.get('client_id'), '9d1c250a-e61b-44d9-88ed-5944d1962f5e');
+    assert.equal(authorize.searchParams.get('response_type'), 'code');
+    assert.equal(authorize.searchParams.get('redirect_uri'), 'http://localhost:54545/callback');
+    assert.equal(authorize.searchParams.get('scope'), 'org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload');
+    assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(authorize.searchParams.get('code_challenge').length, 43);
+    assert.equal(authorize.searchParams.get('state').length, 32);
+    assert.equal(authorize.searchParams.get('code'), 'true');
+    res = await fetch(`${base}/v1/messages`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-4-6', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(res.status, 401);
+    assert.ok((await res.text()).includes('尚未登录'));
+    res = await fetch(`${base}/oauth/start`, { method: 'POST', headers: { ...auth, Origin: 'https://evil.example' } });
+    assert.equal(res.status, 403);
+    res = await fetch(`${base}/oauth/logout`, { method: 'POST', headers: auth });
+    assert.deepEqual(await res.json(), { ok: true });
+    console.log('✓ 服务冒烟（start 参数 / 未登录 401 / CORS / logout）');
+} finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+}
+console.log('全部自测通过');

@@ -1,0 +1,1 @@
+{"engines":{"node":">=22"},"name":"ovo-oauth-server","private":true,"scripts":{"setup":"node setup.mjs","start":"node --env-file-if-exists=.env start.mjs","test":"node test.mjs"},"type":"module"}

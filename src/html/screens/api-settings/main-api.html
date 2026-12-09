@@ -32,6 +32,31 @@
                 <div class="kkt-settings-container api-clean-container">
                     <!-- TAB 1: 核心对话 (Chat) -->
                     <div class="api-tab-pane active" id="api-pane-chat" data-category="chat">
+                        <!-- Claude 官方账号（OAuth）登录面板：逻辑在 js/modules/oauth-panel.js -->
+                        <section class="kkt-group api-section-card" id="ovo-oauth-card" aria-labelledby="ovo-oauth-heading">
+                            <div class="api-card-header">
+                                <div>
+                                    <h2 id="ovo-oauth-heading" class="api-card-title">Claude 官方账号（OAuth）</h2>
+                                    <p class="api-card-desc">用 Claude 订阅账号登录：令牌由你 VPS 上的服务保管并自动续期，聊天经住宅出口以 Claude Code 的身份发出</p>
+                                </div>
+                            </div>
+                            <div class="ovo-oauth-fields">
+                                <label>服务地址<input type="url" data-k="url" placeholder="https://ovo-oauth.108-174-207-32.sslip.io" autocomplete="off"></label>
+                                <label>面板 Token<input type="password" data-k="token" placeholder="服务器 .env 里的 PANEL_TOKEN" autocomplete="off"></label>
+                            </div>
+                            <div class="ovo-oauth-paste" hidden>
+                                <label>授权码<textarea data-k="code" rows="3" placeholder="在授权页完成登录后，把页面给出的 code#state 整段粘到这里"></textarea></label>
+                            </div>
+                            <div class="ovo-oauth-actions">
+                                <button type="button" class="btn btn-secondary" data-act="save">保存</button>
+                                <button type="button" class="btn btn-primary" data-act="login">登录</button>
+                                <button type="button" class="btn btn-primary" data-act="exchange" hidden>完成登录</button>
+                                <button type="button" class="btn btn-secondary" data-act="use" hidden>用作当前聊天线路</button>
+                                <button type="button" class="btn btn-secondary" data-act="logout" hidden>退出登录</button>
+                            </div>
+                            <pre class="ovo-oauth-status" aria-live="polite"></pre>
+                        </section>
+
                         <!-- 自定义 API 节点管理 -->
                         <section class="kkt-group api-section-card api-node-section" aria-labelledby="api-node-heading">
                             <div class="api-card-header">

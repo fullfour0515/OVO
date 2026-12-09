@@ -1,0 +1,12 @@
+/* API 设置 → Claude 官方账号（OAuth）登录面板 */
+#ovo-oauth-card .ovo-oauth-fields { display: grid; grid-template-columns: 1fr; gap: 10px; padding: 4px 0 10px; }
+#ovo-oauth-card .ovo-oauth-fields label,
+#ovo-oauth-card .ovo-oauth-paste label { display: flex; flex-direction: column; gap: 6px; font-size: calc(12px * var(--app-font-scale, 1)); color: var(--magic-muted, #888); }
+#ovo-oauth-card .ovo-oauth-fields input,
+#ovo-oauth-card .ovo-oauth-paste textarea { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--magic-line, #ddd); border-radius: 10px; background: var(--magic-surface, #fff); color: var(--magic-text, #222); font-size: 14px; }
+#ovo-oauth-card .ovo-oauth-paste { padding: 0 0 10px; }
+#ovo-oauth-card .ovo-oauth-paste textarea { line-height: 1.5; resize: vertical; font-family: inherit; }
+#ovo-oauth-card .ovo-oauth-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#ovo-oauth-card .ovo-oauth-actions .btn { flex: 1; min-width: 96px; }
+#ovo-oauth-card .ovo-oauth-status { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.6; color: var(--magic-muted, #888); }
+#ovo-oauth-card .ovo-oauth-status:empty { display: none; }
