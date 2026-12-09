@@ -1380,11 +1380,17 @@
         finally { requestOptions?.release(requestError); }
         if (controls && !controls.valid(task)) throw new Error('动态任务已取消或评论已变化，返回内容未写入');
         const value = String(response || '');
-        const start = value.indexOf('{');
-        const end = value.lastIndexOf('}');
-        if (start < 0 || end <= start) { const error = new Error('API 返回内容不是 JSON'); error.rawResponse = value; throw error; }
+        const answer = value.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '');
+        const start = answer.indexOf('{');
+        const end = answer.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            const snippet = answer.trim().replace(/\s+/g, ' ').slice(0, 60);
+            const error = new Error(snippet ? `API 返回内容不是 JSON：${snippet}` : 'API 返回了空内容（检查动态用的 API 是否能正常回复）');
+            console.warn('动态 API 原始返回', value);
+            error.rawResponse = value; throw error;
+        }
         let parsed;
-        try { parsed = JSON.parse(value.slice(start, end + 1)); }
+        try { parsed = JSON.parse(answer.slice(start, end + 1)); }
         catch (error) { error.rawResponse = value; throw error; }
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { const error = new Error('API 返回内容不是 JSON 对象'); error.rawResponse = value; throw error; }
         parsed.__rawResponse = value;

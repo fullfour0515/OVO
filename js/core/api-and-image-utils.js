@@ -68,16 +68,16 @@ async function fetchAiResponse(settings, requestBody, headers, endpoint, forceSt
             data = JSON.parse(text);
         } catch (e) {
             // JSON 解析失败。检查是否是 SSE 格式的文本 (针对未设置 header 的流式响应)
-            if (text.includes('data: ')) {
+            if (/^data:/m.test(text)) {
                 console.warn("Received SSE response without header, parsing as text...");
                 let fallbackContent = "";
-                const lines = text.split('\n');
+                const lines = text.split(/\r?\n/);
                 for (const line of lines) {
-                    if (line.startsWith('data: ') && !line.includes('[DONE]')) {
+                    if (line.startsWith('data:') && !line.includes('[DONE]')) {
                         try {
-                            const json = JSON.parse(line.substring(6));
+                            const json = JSON.parse(line.slice(5).trim());
                             if (tokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(null, json, tokenRecord);
-                            fallbackContent += json.choices[0].delta?.content || "";
+                            fallbackContent += extractAiProviderResponse(json, provider, true).content;
                         } catch (e2) {}
                     }
                 }
@@ -96,6 +96,19 @@ async function readStreamResponse(response, provider, tokenRecord = null) {
     const decoder = new TextDecoder();
     let fullResponse = "";
     let accumulatedChunk = "";
+    let streamError = "";
+    // 一个 SSE 事件可能是 "event: xxx\ndata: {...}"（Anthropic 原生），
+    // 也可能用 \r\n 分隔、或写成 "data:{...}" 不带空格；这里统一取出 data 行。
+    const handleEvent = (part) => {
+        const data = part.split("\n").filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+        if (!data.trim() || data.trim() === "[DONE]") return;
+        try {
+            const json = JSON.parse(data);
+            if (json?.type === 'error' || (json?.error && !json?.choices)) { streamError = json.error?.message || JSON.stringify(json.error || json).slice(0, 200); return; }
+            if (tokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(null, json, tokenRecord);
+            fullResponse += extractAiProviderResponse(json, provider, true).content;
+        } catch (e) {}
+    };
 
     while (true) {
         const { done, value } = await reader.read();
@@ -103,37 +116,15 @@ async function readStreamResponse(response, provider, tokenRecord = null) {
         accumulatedChunk += decoder.decode(value, { stream: true });
 
         if (provider !== 'gemini') {
-            // OpenAI / Standard SSE logic
+            accumulatedChunk = accumulatedChunk.replace(/\r\n/g, "\n");
             const parts = accumulatedChunk.split("\n\n");
             accumulatedChunk = parts.pop();
-            for (const part of parts) {
-                if (part.startsWith("data: ")) {
-                    const data = part.substring(6);
-                    if (data.trim() !== "[DONE]") {
-                        try {
-                            const json = JSON.parse(data);
-                            if (tokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(null, json, tokenRecord);
-                            fullResponse += extractAiProviderResponse(json, provider, true).content;
-                        } catch (e) {}
-                    }
-                }
-            }
+            parts.forEach(handleEvent);
         }
     }
 
-    // Handle remaining chunk for OpenAI
-    if (provider !== 'gemini' && accumulatedChunk && accumulatedChunk.trim().length > 0) {
-         if (accumulatedChunk.startsWith("data: ")) {
-             const data = accumulatedChunk.substring(6);
-             if (data.trim() !== "[DONE]") {
-                 try {
-                     const json = JSON.parse(data);
-                            if (tokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(null, json, tokenRecord);
-                     fullResponse += extractAiProviderResponse(json, provider, true).content;
-                 } catch (e) {}
-             }
-         }
-    }
+    if (provider !== 'gemini' && accumulatedChunk && accumulatedChunk.trim().length > 0) handleEvent(accumulatedChunk.replace(/\r\n?/g, "\n"));
+    if (provider !== 'gemini' && !fullResponse && streamError) throw new Error(`API 流式返回错误：${streamError}`);
 
     // Gemini logic (accumulate all and parse at the end)
     if (provider === 'gemini') {
