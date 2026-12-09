@@ -97,7 +97,9 @@
 
     function describeNetworkError(error) {
         if (/Failed to fetch|NetworkError|Load failed/i.test(error && error.message || '')) {
-            return new Error('浏览器无法访问端点。请检查 HTTPS、CORS、局域网权限、服务地址和桥接器状态。');
+            const networkError = new Error('浏览器无法访问端点。请检查 HTTPS、CORS、局域网权限、服务地址和桥接器状态。');
+            networkError.network = true;
+            return networkError;
         }
         return error;
     }
@@ -180,7 +182,9 @@
             // Match the first handshake used by 330 for Termux bridges.
             const versions = connection.type === 'termux' ? TERMUX_HANDSHAKE_VERSIONS : HANDSHAKE_VERSIONS;
             let lastError;
-            for (const protocolVersion of versions) {
+            let networkRetried = false;
+            for (let index = 0; index < versions.length; index++) {
+                const protocolVersion = versions[index];
                 try {
                     const result = await rawRequest('initialize', {
                         protocolVersion,
@@ -201,6 +205,13 @@
                     lastError = error;
                     connection.sessionId = '';
                     connection.protocolVersion = '';
+                    // 手机切回来第一下常常拿到断掉的旧连接，等一下同一个版本再握一次
+                    if (error.network && !networkRetried && !(signal && signal.aborted)) {
+                        networkRetried = true;
+                        await new Promise(resolve => setTimeout(resolve, 600));
+                        index--;
+                        continue;
+                    }
                     if (![400, 404, 406].includes(error.status) && error.code !== -32602) break;
                 }
             }
@@ -212,8 +223,11 @@
             try {
                 return await rawRequest(method, params, opts);
             } catch (error) {
-                const expired = [400, 404, 410].includes(error.status) && connection.sessionId;
+                // 会话过期（服务器重启、闲置被清）或手机切后台回来连接断了：重新握手再试一次
+                const expired = ([400, 404, 410].includes(error.status) && connection.sessionId) || error.network;
                 if (!expired || opts.noReconnect || method === 'initialize') throw error;
+                if (opts.signal && opts.signal.aborted) throw error;
+                if (error.network) await new Promise(resolve => setTimeout(resolve, 600));
                 connection.sessionId = '';
                 connection.protocolVersion = '';
                 if (!reconnectPromise) reconnectPromise = initialize(opts.signal).finally(() => { reconnectPromise = null; });

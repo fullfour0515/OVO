@@ -1532,7 +1532,8 @@
       activity.error = activity.summary;
       await logActivity(activity);
       await appendActivityToChat(activity, connection, activity.status);
-      await persistConnection({ ...connection, status: 'error', lastError: activity.summary, updatedAt: Date.now() });
+      // 工具自己报错、超时、被取消都不算连接断了，不把节点标成离线
+      await persistConnection({ ...connection, status: connectionBroken(error) ? 'error' : 'online', lastError: activity.summary, updatedAt: Date.now() });
       throw error;
     }
   }
@@ -1615,7 +1616,7 @@
       activity.error = activity.summary;
       await logActivity(activity);
       await appendActivityToChat(activity, connection, 'failed');
-      await persistConnection({ ...connection, status: 'error', lastError: activity.summary, updatedAt: Date.now() });
+      await persistConnection({ ...connection, status: connectionBroken(error) ? 'error' : 'online', lastError: activity.summary, updatedAt: Date.now() });
       await showCustomAlert('调用失败', activity.summary);
     } finally {
       await loadData();
@@ -1889,8 +1890,18 @@
     window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(connection.shortcutName)}&input=text&text=${encodeURIComponent(JSON.stringify({ source: 'EPhone MCP', activityId: activity.id }))}`;
   }
 
-  async function reconnectEligibleConnections() {
-    const candidates = state.connections.filter(connection => connection.enabled && connection.endpoint && connection.status === 'online');
+  function connectionBroken(error) {
+    return !!(error && (error.network || error.status));
+  }
+
+  let lastReconnectAt = 0;
+  async function reconnectEligibleConnections(options) {
+    lastReconnectAt = Date.now();
+    // 掉线（error）的也一起重新握手，不用再回 MCP 页点测试。
+    // onlyBroken：切回前台时只救掉线的，在线的不动，免得打断正在等结果的工具（比如等截图）；
+    // 在线的会话过期了，下一次调用时会自己重新握手。
+    const statuses = options && options.onlyBroken ? ['error'] : ['online', 'error'];
+    const candidates = state.connections.filter(connection => connection.enabled && connection.endpoint && statuses.includes(connection.status) && !['ios_shortcuts', 'bluetooth'].includes(connection.type));
     for (const connection of candidates) {
       if (state.busy.has(connection.id)) continue;
       state.busy.add(connection.id);
@@ -2068,12 +2079,11 @@
     });
     document.addEventListener('visibilitychange', async () => {
       if (document.visibilityState !== 'visible' || !state.settings.autoReconnect || !state.initialized) return;
-      const active = document.getElementById('mcp-screen')?.classList.contains('active');
-      if (active) {
-        await reconnectEligibleConnections();
-        await loadData();
-        render();
-      }
+      // 不管停在哪个页面，切回前台都重新握手；半分钟内只做一次
+      if (Date.now() - lastReconnectAt < 30000) return;
+      await reconnectEligibleConnections({ onlyBroken: true });
+      await loadData();
+      render();
     });
     window.addEventListener('online', async () => {
       if (!state.settings.autoReconnect || !state.initialized) return;
