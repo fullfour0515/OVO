@@ -1,3 +1,6 @@
+// iOS 隔一阵再请求，第一下常拿到断掉的旧连接（Load failed），网络层失败时自动再试一次
+function ttsFetch(url, init) { return (typeof fetchRetryingStaleConnection === "function" ? fetchRetryingStaleConnection : fetch)(url, init); }
+
 // js/modules/tts_service.js
 // 多提供商 TTS 语音合成服务（保留 MinimaxTTSService 全局别名兼容旧调用）
 // language_boost 取值见官方文档: https://platform.minimaxi.com/docs/api-reference/speech-t2a-http
@@ -336,7 +339,7 @@ const TTSService = {
                     requestBody.language_boost = apiValue;
                 }
 
-                const response = await fetch(url, {
+                const response = await ttsFetch(url, {
                     method: 'POST',
                     headers: {
                         'Authorization': `Bearer ${cfg.apiKey}`,
@@ -419,7 +422,7 @@ const TTSService = {
         }
         let response;
         try {
-            response = await fetch('https://api.fish.audio/compat/v1/audio/speech', {
+            response = await ttsFetch('https://api.fish.audio/compat/v1/audio/speech', {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${cfg.fishApiKey}`, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
                 body: JSON.stringify(body), signal
@@ -465,7 +468,7 @@ const TTSService = {
     _synthesizeElevenLabs: async function(text, voiceId, language, speed, cfg, signal) {
         const body = { text, model_id: cfg.elevenModel || 'eleven_multilingual_v2', voice_settings: { speed } };
         if (language && language !== 'auto' && body.model_id !== 'eleven_multilingual_v2') body.language_code = language;
-        const response = await fetch(`${this._elevenBaseUrl(cfg)}/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+        const response = await ttsFetch(`${this._elevenBaseUrl(cfg)}/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
             method: 'POST', headers: { 'xi-api-key': cfg.elevenApiKey, 'Content-Type': 'application/json', 'Accept': 'audio/mpeg' },
             body: JSON.stringify(body), signal
         });
@@ -486,7 +489,7 @@ const TTSService = {
             pages.add(next);
             const query = new URLSearchParams({ page_size: '100' });
             if (next) query.set('next_page_token', next);
-            const response = await fetch(`${this._elevenBaseUrl(cfg)}/v2/voices?${query}`, {
+            const response = await ttsFetch(`${this._elevenBaseUrl(cfg)}/v2/voices?${query}`, {
                 headers: { 'xi-api-key': cfg.elevenApiKey }, signal
             });
             if (!response.ok) throw await this._elevenError(response);
@@ -531,7 +534,7 @@ const TTSService = {
             'X-Api-Resource-Id': cfg.volcResourceId,
             'X-Api-Request-Id': requestId
         };
-        const response = await fetch(cfg.volcUrl, { method: 'POST', headers, body: JSON.stringify(body), signal });
+        const response = await ttsFetch(cfg.volcUrl, { method: 'POST', headers, body: JSON.stringify(body), signal });
         if (!response.ok) {
             const detail = (await response.text()).slice(0, 240);
             const logId = response.headers.get('x-tt-logid');
@@ -695,6 +698,19 @@ const TTSService = {
         }
     },
 
+    // 通话里的一句：失败了（不是被中止）隔半秒再试一次，不让这一句被跳过、下一句顶上来
+    _playQueuedItem: async function(text, voiceId, language, options) {
+        const generation = this.queueGeneration;
+        try { return await this.synthesizeAndPlay(text, voiceId, language, options); }
+        catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            console.warn('[TTS] 这一句没放出来，重试一次:', err?.message || err);
+            await new Promise(resolve => setTimeout(resolve, 500));
+            if (generation !== this.queueGeneration) return false;
+            return this.synthesizeAndPlay(text, voiceId, language, options);
+        }
+    },
+
     // 排队播放下一条（内部使用）
     _processQueue: function() {
         if (this.isPlaying || this.playQueue.length === 0) return;
@@ -703,7 +719,7 @@ const TTSService = {
         this.isPlaying = true;
         const self = this;
         const opts = item.options || (item.forUser ? { forUser: true } : {});
-        this.synthesizeAndPlay(item.text, item.voiceId, item.language, opts)
+        this._playQueuedItem(item.text, item.voiceId, item.language, opts)
             .catch(err => {
                 console.error('[TTS] 队列播放失败:', err);
             })
@@ -732,7 +748,7 @@ const TTSService = {
         this.isPlaying = true;
         const generation = this.queueGeneration;
         const self = this;
-        this.synthesizeAndPlay(text, voiceId, language, options)
+        this._playQueuedItem(text, voiceId, language, options)
             .catch(err => {
                 console.error('[TTS] 队列首条播放失败:', err);
             })

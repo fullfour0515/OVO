@@ -955,18 +955,11 @@ const VideoCallModule = {
 
         document.getElementById('vc-chat-container').innerHTML = '';
 
-        // 设置通话背景
+        // 设置通话背景（右上角设置里可以直接换，存在角色上，下次打电话还是它）
         const chat = this.state.currentChat;
         const callSceneEl = document.getElementById('vc-scene-call');
-        if (callSceneEl) {
-            let bgUrl = '';
-            if (chat && chat.callWallpaper) {
-                bgUrl = chat.callWallpaper;
-            } else if (db.globalCallWallpaper) {
-                bgUrl = db.globalCallWallpaper;
-            }
-            callSceneEl.style.backgroundImage = bgUrl ? `url(${bgUrl})` : 'none';
-        }
+        this._applyCallWallpaper();
+        this._ensureCallSettingsUi();
 
         // === 初始化 视频通话生图背景 ===
         const _vcNaiOn = chat && chat.vcNovelAiEnabled && db.novelAiSettings && db.novelAiSettings.enabled && (db.novelAiSettings.token || db.novelAiSettings.authMode === 'none') && this.state.callType === 'video';
@@ -1015,6 +1008,68 @@ const VideoCallModule = {
                 this.startRealCamera();
             }, 500);
         });
+    },
+
+    _applyCallWallpaper: function() {
+        const scene = document.getElementById('vc-scene-call');
+        if (!scene) return;
+        const chat = this.state.currentChat;
+        const url = (chat && chat.callWallpaper) || db.globalCallWallpaper || '';
+        scene.style.backgroundImage = url ? `url("${url}")` : 'none';
+        scene.classList.toggle('vc-has-wallpaper', !!url);
+    },
+
+    _ensureCallSettingsUi: function() {
+        const scene = document.getElementById('vc-scene-call');
+        if (!scene || document.getElementById('vc-call-settings-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'vc-call-settings-btn';
+        btn.className = 'vc-glass vc-call-settings-btn';
+        btn.setAttribute('aria-label', '通话设置');
+        btn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.5.5 0 0 0 13.88 2h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.61.22L2.65 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.05.31-.08.64-.08.95s.02.63.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>';
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.style.display = 'none';
+        const menu = document.createElement('div');
+        menu.className = 'vc-glass vc-call-settings-menu';
+        menu.innerHTML = '<button type="button" data-act="pick">更换通话背景</button><button type="button" data-act="reset">恢复默认背景</button>';
+        const closeMenu = () => menu.classList.remove('open');
+        btn.addEventListener('click', (e) => { e.stopPropagation(); menu.classList.toggle('open'); });
+        scene.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target !== btn) closeMenu(); });
+        menu.addEventListener('click', async (e) => {
+            const act = e.target.closest('button')?.dataset.act;
+            if (!act) return;
+            closeMenu();
+            if (act === 'pick') { input.value = ''; input.click(); return; }
+            await this._saveCallWallpaper('');
+            showToast('已恢复默认通话背景');
+        });
+        input.addEventListener('change', async () => {
+            const file = input.files && input.files[0];
+            if (!file) return;
+            try {
+                const url = await compressImage(file, { quality: 0.85, maxWidth: 1080, maxHeight: 1920 });
+                await this._saveCallWallpaper(url);
+                showToast('通话背景已更换');
+            } catch (err) {
+                console.error('[VideoCall] 背景保存失败', err);
+                showToast('背景保存失败，请重试');
+            }
+        });
+        scene.append(btn, menu, input);
+    },
+
+    _saveCallWallpaper: async function(url) {
+        const chat = this.state.currentChat;
+        if (!chat) return;
+        const isGroup = !(db.characters || []).some(c => c.id === chat.id);
+        chat.callWallpaper = url;
+        this._applyCallWallpaper();
+        if (isGroup) { if (typeof saveGroup === 'function') await saveGroup(chat.id); else if (typeof saveData === 'function') await saveData(); }
+        else if (typeof saveCharacter === 'function') await saveCharacter(chat.id);
+        else if (typeof saveData === 'function') await saveData();
     },
 
     startTimer: function() {
@@ -1606,8 +1661,9 @@ const VideoCallModule = {
         if (naiSaveBtn) naiSaveBtn.style.display = 'none';
         const callSceneEl = document.getElementById('vc-scene-call');
         if (callSceneEl) {
-            callSceneEl.classList.remove('vc-nai-active');
+            callSceneEl.classList.remove('vc-nai-active', 'vc-has-wallpaper');
             callSceneEl.style.backgroundImage = 'none';
+            document.querySelector('.vc-call-settings-menu')?.classList.remove('open');
         }
 
         // 恢复聊天区域展开状态

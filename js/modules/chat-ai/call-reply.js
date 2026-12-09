@@ -450,7 +450,7 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
     });
 
     try {
-        const sendPrepared = (targetEndpoint, targetHeaders, targetBody) => fetch(targetEndpoint, {
+        const sendPrepared = (targetEndpoint, targetHeaders, targetBody) => (typeof fetchRetryingStaleConnection === 'function' ? fetchRetryingStaleConnection : fetch)(targetEndpoint, {
             method: 'POST',
             headers: targetHeaders,
             body: JSON.stringify(targetBody),

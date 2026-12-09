@@ -38,7 +38,7 @@ async function fetchAiResponse(settings, requestBody, headers, endpoint, forceSt
     const tokenRecord = typeof recordAuxiliaryTokenRequest === 'function' ? recordAuxiliaryTokenRequest(settings, requestBody) : null;
     // 2. 发送请求
     let response;
-    try { response = await fetch(endpoint, {
+    try { response = await (typeof fetchRetryingStaleConnection === 'function' ? fetchRetryingStaleConnection : fetch)(endpoint, {
         method: 'POST',
         headers: headers,
         body: JSON.stringify(requestBody),

@@ -1137,3 +1137,165 @@
     z-index: 10;
     position: relative;
 }
+
+/* =========================================
+   液态玻璃（iOS 26 风格）+ 居中对话 + 自定义背景
+   ========================================= */
+#vc-scene-call {
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+#vc-scene-call.vc-has-wallpaper .vc-nai-bg { background: transparent; }
+#vc-scene-call.vc-has-wallpaper .vc-call-header {
+    background: linear-gradient(to bottom, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 70%, transparent 100%);
+}
+#vc-scene-call.vc-has-wallpaper .vc-controls-wrapper {
+    background: linear-gradient(to top, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.15) 70%, transparent 100%);
+}
+#vc-scene-call.vc-has-wallpaper .vc-text-visual,
+#vc-scene-call.vc-has-wallpaper .vc-text-voice,
+#vc-scene-call.vc-has-wallpaper .vc-contact-info {
+    text-shadow: 0 1px 4px rgba(0,0,0,0.8), 0 0 10px rgba(0,0,0,0.45);
+}
+
+/* 玻璃本体：半透明 + 高饱和模糊 + 亮边 + 内侧高光 */
+#vc-scene-call .vc-glass,
+#vc-scene-call .vc-c-icon-box,
+#vc-scene-call .vc-nai-save-btn {
+    position: relative;
+    background: linear-gradient(140deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.07) 48%, rgba(255,255,255,0.14) 100%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    backdrop-filter: blur(22px) saturate(185%);
+    border: 1px solid rgba(255,255,255,0.3);
+    box-shadow:
+        inset 0 1px 1px rgba(255,255,255,0.6),
+        inset 0 -1px 1px rgba(255,255,255,0.14),
+        inset 0 0 14px rgba(255,255,255,0.08),
+        0 10px 28px rgba(0,0,0,0.28);
+    color: #fff;
+    overflow: hidden;
+}
+/* 顶部的那道反光 */
+#vc-scene-call .vc-glass::before,
+#vc-scene-call .vc-c-icon-box::before,
+#vc-scene-call .vc-nai-save-btn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(120% 70% at 28% 0%, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0) 58%);
+    pointer-events: none;
+}
+#vc-scene-call .vc-c-icon-box > *,
+#vc-scene-call .vc-nai-save-btn > *,
+#vc-scene-call .vc-call-settings-btn > * { position: relative; z-index: 1; }
+
+#vc-scene-call .vc-c-icon-box {
+    width: 62px; height: 62px;
+    transition: transform 0.25s cubic-bezier(.3,1.6,.5,1), background 0.2s;
+}
+#vc-scene-call .vc-c-btn:active .vc-c-icon-box {
+    transform: scale(0.9);
+    background: linear-gradient(140deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.14) 50%, rgba(255,255,255,0.22) 100%);
+}
+/* 挂断：红色玻璃 */
+#vc-scene-call .vc-btn-hangup .vc-c-icon-box {
+    background: linear-gradient(140deg, rgba(255,95,85,0.85) 0%, rgba(255,59,48,0.62) 55%, rgba(220,40,35,0.75) 100%);
+    border-color: rgba(255,150,140,0.55);
+}
+#vc-scene-call .vc-btn-hangup .vc-icon-hangup { background: #fff; }
+#vc-scene-call .vc-btn-hangup span { color: rgba(255,255,255,0.75); opacity: 1; }
+#vc-scene-call .vc-c-label { color: rgba(255,255,255,0.65); }
+
+#vc-scene-call .vc-nai-save-btn { position: absolute; width: 42px; height: 42px; }
+
+/* 头像框：外面一圈玻璃 */
+#vc-scene-call .vc-header-avatar {
+    width: 60px; height: 60px;
+    border: none;
+    overflow: visible;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.3);
+}
+#vc-scene-call .vc-header-avatar::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    padding: 6px;
+    background: linear-gradient(140deg, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.1) 45%, rgba(255,255,255,0.28) 100%);
+    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    backdrop-filter: blur(18px) saturate(185%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.7);
+    pointer-events: none;
+    z-index: 1;
+}
+#vc-scene-call .vc-online-dot { z-index: 2; bottom: -3px; right: -3px; border-color: rgba(0,0,0,0.5); }
+
+/* 右上角设置 */
+#vc-scene-call .vc-call-settings-btn {
+    position: absolute;
+    top: calc(14px + env(safe-area-inset-top));
+    right: 16px;
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0;
+    z-index: 40;
+    cursor: pointer;
+    transition: transform 0.25s cubic-bezier(.3,1.6,.5,1);
+}
+#vc-scene-call .vc-call-settings-btn:active { transform: scale(0.9); }
+#vc-scene-call .vc-call-settings-menu {
+    position: absolute;
+    top: calc(62px + env(safe-area-inset-top));
+    right: 16px;
+    min-width: 168px;
+    padding: 6px;
+    border-radius: 20px;
+    display: flex; flex-direction: column;
+    z-index: 41;
+    opacity: 0;
+    transform: scale(0.92) translateY(-6px);
+    transform-origin: top right;
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.25s cubic-bezier(.3,1.4,.5,1);
+}
+#vc-scene-call .vc-call-settings-menu.open { opacity: 1; transform: none; pointer-events: auto; }
+#vc-scene-call .vc-call-settings-menu button {
+    position: relative; z-index: 1;
+    background: none; border: none;
+    color: #fff;
+    font-size: 15px;
+    text-align: left;
+    padding: 11px 14px;
+    border-radius: 14px;
+    cursor: pointer;
+}
+#vc-scene-call .vc-call-settings-menu button:active { background: rgba(255,255,255,0.16); }
+
+/* 收起/展开按钮：小玻璃胶囊 */
+#vc-scene-call .vc-chat-toggle-btn {
+    width: auto;
+    align-self: center;
+    margin: 4px auto;
+    padding: 5px 18px;
+    border-radius: 999px;
+    color: rgba(255,255,255,0.75);
+    background: linear-gradient(140deg, rgba(255,255,255,0.2), rgba(255,255,255,0.06));
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    backdrop-filter: blur(18px) saturate(180%);
+    border: 1px solid rgba(255,255,255,0.25);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.5);
+}
+
+/* 对话都在中间 */
+#vc-scene-call .vc-msg-row.ai,
+#vc-scene-call .vc-msg-row.user {
+    align-self: center;
+    align-items: center;
+    text-align: center;
+}
