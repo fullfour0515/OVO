@@ -536,7 +536,10 @@ async function generateAndRenderPeekContent(appType, options = {}) {
         }
 
         if (!isValid) {
-            throw new Error('AI 返回的数据缺少此应用所需的字段，或字段格式不正确。请手动刷新。');
+            const error = new Error(`AI 返回的数据缺少此应用所需的字段，或字段格式不正确（${appType}）。请手动刷新。`);
+            error.rawResponse = String(contentStr || '');
+            console.warn('查手机 API 原始返回', contentStr, generatedData);
+            throw error;
         }
 
         if (appType === 'messages' && Array.isArray(generatedData.conversations)) {

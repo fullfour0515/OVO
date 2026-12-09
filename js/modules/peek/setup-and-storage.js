@@ -7,7 +7,10 @@ function getPeekResponseFormat(character) {
 function parsePeekResponse(content, format) {
     // 思考模型可能把 <think>…</think> 混进正文，先去掉，再找 JSON / XML。
     if (typeof content === 'string') content = content.replace(/<(think|thinking)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(think|thinking)>/i, '');
-    if (format !== 'json') return parseXmlToJson(content);
+    if (format !== 'json') {
+        try { return parseXmlToJson(content); }
+        catch (error) { if (typeof content === 'string') error.rawResponse = content; console.warn('查手机 API 原始返回', content); throw error; }
+    }
     if (typeof content !== 'string' || !content.trim()) {
         throw new Error('AI 没有返回可解析的正文（检查查手机用的 API 是否能正常回复），请手动刷新。');
     }
@@ -29,7 +32,9 @@ function parsePeekResponse(content, format) {
     }
     console.warn('查手机 API 原始返回', content);
     const snippet = source.replace(/\s+/g, ' ').slice(0, 40);
-    throw new Error(`JSON 解析错误：AI 返回的内容不是有效的 JSON 对象（开头是：${snippet}），请手动刷新。`);
+    const error = new Error(`JSON 解析错误：AI 返回的内容不是有效的 JSON 对象（开头是：${snippet}），请手动刷新。`);
+    error.rawResponse = content;
+    throw error;
 }
 
 function parseXmlToJson(xmlString) {
@@ -57,8 +62,8 @@ function parseXmlToJson(xmlString) {
     const parser = new DOMParser();
     let xmlDoc = parser.parseFromString(xmlContent, 'text/xml');
     if (xmlDoc.getElementsByTagName('parsererror').length) {
-        // 仅转义文本节点中裸露的 &，保留标签、实体及 CDATA 原文。
-        const fixed = xmlContent.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/g, part =>
+        // 仅转义文本节点中裸露的 & 和不像标签开头的 <（比如 <3、a<b），保留标签、实体及 CDATA 原文。
+        const fixed = xmlContent.replace(/<(?![A-Za-z_\/!?])/g, '&lt;').replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(?:[^<>"']|"[^"]*"|'[^']*')*>|[^<]+/g, part =>
             part.startsWith('<') ? part : part.replace(/&(?!(?:#\d+|#x[\da-fA-F]+|[\w:.-]+);)/g, '&amp;'));
         if (fixed !== xmlContent) xmlDoc = parser.parseFromString(fixed, 'text/xml');
         if (resultStart === -1 && xmlDoc.getElementsByTagName('parsererror').length) {

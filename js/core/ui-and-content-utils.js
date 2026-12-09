@@ -577,6 +577,11 @@ function showErrorModal(friendlyMessage, fullError) {
     if (fullError.response) {
         logContent += `\nResponse Status: ${fullError.response.status}\n`;
     }
+    if (typeof fullError.rawResponse === 'string' && fullError.rawResponse) {
+        const raw = fullError.rawResponse;
+        logContent += `\nAI 原始返回（${raw.length} 字）:\n${raw.length > 8000 ? raw.slice(0, 8000) + '\n…（后面省略）' : raw}\n`;
+    }
+    const logHtml = logContent.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     const modalHtml = `
     <div id="error-modal-overlay" class="modal-overlay visible" style="z-index: 30000; align-items: center; justify-content: center; display: flex;">
@@ -598,7 +603,7 @@ function showErrorModal(friendlyMessage, fullError) {
                         <span class="collapsible-arrow" style="color: #999;">▼</span>
                     </div>
                     <div class="collapsible-content" style="padding: 0 12px;">
-                        <pre id="error-log-content" style="font-family: 'Menlo', 'Monaco', 'Courier New', monospace; font-size: 11px; color: #444; white-space: pre-wrap; word-break: break-all; margin: 10px 0; background: #fff; padding: 10px; border: 1px solid #eee; border-radius: 4px; max-height: 200px; overflow-y: auto; line-height: 1.4;">${logContent}</pre>
+                        <pre id="error-log-content" style="font-family: 'Menlo', 'Monaco', 'Courier New', monospace; font-size: 11px; color: #444; white-space: pre-wrap; word-break: break-all; margin: 10px 0; background: #fff; padding: 10px; border: 1px solid #eee; border-radius: 4px; max-height: 200px; overflow-y: auto; line-height: 1.4;">${logHtml}</pre>
                         <button id="copy-error-btn" class="btn btn-small btn-neutral" style="margin-bottom: 10px; font-size: 12px; padding: 6px 12px; width: 100%; display: flex; justify-content: center; background: #eee; color: #555; border: none;">
                             <svg style="width: 14px; height: 14px; margin-right: 5px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                             复制完整日志
