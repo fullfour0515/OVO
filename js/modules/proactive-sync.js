@@ -1,0 +1,231 @@
+// 离线主动消息：把最新一份聊天快照同步到 VPS 上的 server/proactive，
+// OVO 关着的时候由它按沉默时长生成消息并推送；OVO 打开时把这些消息拉回聊天记录。
+(function () {
+    'use strict';
+
+    const STORAGE_KEY = 'ovo_proactive_v1';
+    const DONE_KEY = 'ovo_proactive_done_v1';
+    const CARD_ID = 'ovo-proactive-card';
+    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '' };
+    let captured = null;
+    let pulling = false;
+    let heartbeatTimer = null;
+
+    function settings() {
+        try { return { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') }; } catch (_) { return { ...defaults }; }
+    }
+    function saveSettings(value) { localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); }
+    function ready(s = settings()) { return s.enabled && s.url && s.token; }
+
+    function serverSettings(s = settings()) {
+        return {
+            enabled: !!s.enabled, silenceMinutes: Number(s.silenceMinutes) || 120, dailyCap: Number(s.dailyCap) || 0,
+            quietStart: s.quietStart || '', quietEnd: s.quietEnd || '',
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei'
+        };
+    }
+
+    async function request(route, method = 'GET', body, extra = {}) {
+        const s = settings();
+        let url;
+        try { url = new URL(s.url); } catch (_) { throw new Error('请填写主动消息服务地址'); }
+        if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('服务地址必须是 https');
+        if (!s.token) throw new Error('请填写 Token');
+        const response = await fetch(url.href.replace(/\/$/, '') + route, {
+            method, credentials: 'omit', cache: 'no-store', ...extra,
+            headers: { Authorization: 'Bearer ' + s.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            body: body ? JSON.stringify(body) : undefined
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const known = { 401: 'Token 不对', 403: '服务器没允许这个网站来源（ALLOWED_ORIGINS）' };
+            throw new Error(known[response.status] || data.error || `服务器返回 ${response.status}`);
+        }
+        return data;
+    }
+
+    // ---------- 快照 ----------
+
+    function textOf(content) {
+        if (typeof content === 'string') return content;
+        if (Array.isArray(content)) return content.map(part => part?.type === 'text' ? part.text || '' : (part?.type === 'image_url' || part?.type === 'image') ? '[图片]' : '').filter(Boolean).join('\n');
+        return content == null ? '' : String(content);
+    }
+
+    function stripThinking(text) {
+        return String(text || '').replace(/<(thinking|think)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(thinking|think)>/i, '').trim();
+    }
+
+    // 发请求时调用：messages = [系统提示词, ...聊天记录]
+    function capture(chat, messages) {
+        if (!chat || !Array.isArray(messages) || !messages.length) return;
+        const [first, ...rest] = messages;
+        captured = {
+            chatId: chat.id,
+            charName: chat.realName || chat.remarkName || '',
+            systemPrompt: textOf(first.content),
+            messages: rest.map(m => ({
+                role: m.role === 'assistant' ? 'assistant' : 'user',
+                content: m.role === 'system' ? `[系统：${textOf(m.content)}]` : textOf(m.content)
+            })).filter(m => m.content)
+        };
+    }
+
+    // 每次回复完成时调用：把这次回复接到快照后面，同步上去
+    function afterReply(chat, fullResponse) {
+        if (!ready() || !captured || !chat || captured.chatId !== chat.id) return;
+        const reply = stripThinking(fullResponse);
+        if (reply) captured.messages.push({ role: 'assistant', content: reply });
+        captured.messages = captured.messages.slice(-400);
+        sync().catch(error => console.warn('[OvoProactive] 同步失败', error.message));
+    }
+
+    function sync() {
+        return request('/sync', 'POST', { settings: serverSettings(), ...(captured ? { snapshot: { ...captured, lastMessageAt: Date.now() } } : {}) });
+    }
+
+    // ---------- 收件箱 ----------
+
+    function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
+    function rememberDone(ids) { localStorage.setItem(DONE_KEY, JSON.stringify([...ids].slice(-200))); }
+
+    async function pullInbox() {
+        if (pulling || !ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
+        pulling = true;
+        try {
+            const { items = [] } = await request('/inbox');
+            if (!items.length) return 0;
+            const done = doneIds();
+            const taken = [];
+            let shown = 0;
+            for (const item of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
+                const chat = db.characters.find(c => c.id === item.chatId);
+                if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
+                const before = new Set((chat.history || []).map(m => m.id));
+                await handleAiReplyContent(item.text, chat, item.chatId, 'private', true, false, {});
+                (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; });
+                if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
+                done.add(item.id);
+                rememberDone(done);
+                taken.push(item.id);
+                shown++;
+                if (typeof currentChatId !== 'undefined' && currentChatId === item.chatId && typeof renderMessages === 'function') renderMessages(false, true);
+            }
+            await request('/ack', 'POST', { ids: taken });
+            return shown;
+        } finally { pulling = false; }
+    }
+
+    // ---------- 在线心跳：开着的时候 VPS 不发 ----------
+
+    function heartbeat(final = false) {
+        if (!ready()) return;
+        request('/heartbeat', 'POST', {}, final ? { keepalive: true } : {}).catch(() => {});
+    }
+
+    function onVisible() {
+        if (!ready()) return;
+        heartbeat();
+        pullInbox().catch(error => console.warn('[OvoProactive] 拉取失败', error.message));
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = setInterval(() => { if (document.visibilityState === 'visible') heartbeat(); }, 60000);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') onVisible();
+        else { clearInterval(heartbeatTimer); heartbeat(true); }
+    });
+    window.addEventListener('pagehide', () => heartbeat(true));
+    // 等聊天数据载入再拉
+    let waited = 0;
+    const boot = setInterval(() => {
+        waited++;
+        if ((typeof db !== 'undefined' && Array.isArray(db.characters) && db.characters.length) || waited > 30) { clearInterval(boot); onVisible(); }
+    }, 1000);
+
+    // ---------- 设置卡片（魔法屋 → 运行与通知） ----------
+
+    function escapeAttr(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+    function describeStatus(s) {
+        const parts = [];
+        if (s.chatName) parts.push(`快照：和${s.chatName}的 ${s.messageCount} 条记录`);
+        else parts.push('还没有快照：开着这个开关和他聊一句就会同步');
+        parts.push(`今天已发 ${s.todayCount}${s.settings ? ` / ${s.settings.dailyCap}` : ''} 条`);
+        parts.push(`现在：${s.waiting}`);
+        if (!s.apiReady) parts.push('服务器还没填 API');
+        if (!s.push?.length) parts.push('服务器还没配推送');
+        if (s.lastRun) parts.push(`上次：${new Date(s.lastRun.at).toLocaleString()} ${s.lastRun.result}`);
+        return parts.join('\n');
+    }
+
+    function mountCard() {
+        if (document.getElementById(CARD_ID)) return true;
+        const panel = document.getElementById('magic-room-panel-runtime');
+        if (!panel) return false;
+        const s = settings();
+        const card = document.createElement('div');
+        card.id = CARD_ID;
+        card.className = 'kkt-group magic-room-card';
+        card.innerHTML = `
+            <div class="magic-room-card-heading"><h2>离线主动消息</h2><p>OVO 没开着的时候，由你 VPS 上的服务按沉默时长主动发消息并推送；打开 OVO 自动收进聊天记录。</p></div>
+            <div class="kkt-item"><div class="kkt-item-label">开启</div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''} aria-label="开启离线主动消息"><span class="kkt-slider"></span></label></div></div>
+            <div class="ovo-proactive-fields">
+                <label>服务地址<input type="url" data-k="url" placeholder="https://你的子域名" value="${escapeAttr(s.url)}"></label>
+                <label>Token<input type="password" data-k="token" placeholder="服务器 .env 里的 CLIENT_TOKEN" value="${escapeAttr(s.token)}" autocomplete="off"></label>
+                <label>沉默多久后找你（分钟）<input type="number" data-k="silenceMinutes" min="15" max="2880" value="${escapeAttr(s.silenceMinutes)}"></label>
+                <label>每天最多几条<input type="number" data-k="dailyCap" min="0" max="24" value="${escapeAttr(s.dailyCap)}"></label>
+                <label>免打扰开始<input type="time" data-k="quietStart" value="${escapeAttr(s.quietStart)}"></label>
+                <label>免打扰结束<input type="time" data-k="quietEnd" value="${escapeAttr(s.quietEnd)}"></label>
+            </div>
+            <div class="ovo-proactive-actions">
+                <button type="button" class="btn btn-primary" data-act="save">保存并同步</button>
+                <button type="button" class="btn btn-secondary" data-act="status">查看状态</button>
+                <button type="button" class="btn btn-secondary" data-act="trigger">现在发一条试试</button>
+            </div>
+            <pre class="ovo-proactive-status" aria-live="polite"></pre>`;
+        panel.appendChild(card);
+        const status = card.querySelector('.ovo-proactive-status');
+        const read = () => {
+            const next = settings();
+            card.querySelectorAll('[data-k]').forEach(input => { next[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value.trim(); });
+            next.silenceMinutes = Number(next.silenceMinutes) || 120;
+            next.dailyCap = Number(next.dailyCap) || 0;
+            saveSettings(next);
+            return next;
+        };
+        const run = async (label, job) => {
+            status.textContent = `${label}…`;
+            try { status.textContent = await job(); } catch (error) { status.textContent = `${label}失败：${error.message}`; }
+        };
+        card.addEventListener('click', event => {
+            const act = event.target.closest('[data-act]')?.dataset.act;
+            if (!act) return;
+            const s2 = read();
+            if (!s2.url || !s2.token) { status.textContent = '先填服务地址和 Token'; return; }
+            if (act === 'save') run('同步', async () => { const r = await sync(); if (s2.enabled) onVisible(); return '已保存。\n' + describeStatus(r); });
+            if (act === 'status') run('查询', async () => describeStatus(await request('/status')));
+            if (act === 'trigger') run('生成', async () => {
+                const r = await request('/trigger', 'POST', {});
+                const shown = await pullInbox().catch(() => 0);
+                return `已生成，推送：${(r.pushed || []).join('，') || '没配推送'}${shown ? '\n已收进聊天记录' : ''}`;
+            });
+        });
+        return true;
+    }
+
+    if (!mountCard()) {
+        document.addEventListener('DOMContentLoaded', mountCard, { once: true });
+        window.addEventListener('load', mountCard, { once: true });
+        const observer = new MutationObserver(() => { if (mountCard()) observer.disconnect(); });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+    }
+    if (!document.querySelector('link[href="css/modules/proactive.css"]')) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'css/modules/proactive.css';
+        document.head.appendChild(link);
+    }
+
+    window.OvoProactive = { capture, afterReply, sync, pullInbox, settings };
+})();

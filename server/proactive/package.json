@@ -1,0 +1,11 @@
+{
+  "name": "ovo-proactive-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs",
+    "setup": "node setup.mjs",
+    "start": "node --env-file-if-exists=.env start.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

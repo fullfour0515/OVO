@@ -550,6 +550,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         if (apiConfig._roleBinding && Array.isArray(chat.history)) {
             chat.history.slice(historyLengthBefore).forEach(message => { message.apiUsage = { ...window.RoleApiBindings.describe(apiConfig), elapsedMs: Date.now() - apiStartedAt }; });
         }
+        if (!isSummary && chatType === 'private' && window.OvoProactive) window.OvoProactive.afterReply(chat, fullResponse);
         if (activeTokenRecord && !isSummary && window.OvoTokenBadge && Array.isArray(chat.history)) {
             window.OvoTokenBadge.stamp(activeTokenRecord, chat.history.filter(message => message && !historyIdsBefore.has(message.id)));
         }
@@ -765,6 +766,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             let messages = [{role: 'system', content: systemPrompt}];
             
             messages.push(...serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig, replyOptions, latestTurnProtectionEnabled));
+            if (!isBackground && !isSummary && chatType === 'private' && window.OvoProactive) window.OvoProactive.capture(chat, messages);
 
             if (messages.length > 1 && messages[messages.length - 1].role === 'assistant' && !isBackground && !isCharBlockedMonologue) {
                 messages.push({
