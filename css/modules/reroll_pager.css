@@ -1,66 +1,46 @@
-/* 重roll 翻页器：双击聊天区出现在输入框上方，再双击收起 */
+/* 重roll 翻页器：双击聊天区后，跟在每轮回复的 token 标签后面；再双击收起 */
 .ovo-roll-pager {
-    position: fixed;
-    z-index: 900;
-    transform: translate(-50%, 6px);
-    display: flex;
+    align-self: flex-end;
+    flex-shrink: 0;
+    display: inline-flex;
     align-items: center;
-    gap: 2px;
-    padding: 3px 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.82);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    margin: 0 4px 0 0;
+    color: rgba(0, 0, 0, 0.45);
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
     -webkit-user-select: none;
     user-select: none;
-}
-
-.ovo-roll-pager.visible {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translate(-50%, 0);
+    animation: ovoRollIn 0.16s ease;
 }
 
 .ovo-roll-pager button {
-    width: 34px;
-    height: 30px;
+    width: 24px;
+    height: 22px;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: 6px;
     background: none;
-    color: rgba(0, 0, 0, 0.62);
-    font-size: 22px;
+    color: inherit;
+    font-size: 17px;
     line-height: 1;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
 
-.ovo-roll-pager button:active:not(:disabled) {
-    background: rgba(0, 0, 0, 0.06);
-}
-
-.ovo-roll-pager button:disabled {
-    color: rgba(0, 0, 0, 0.18);
-    cursor: default;
-}
+.ovo-roll-pager button:active:not(:disabled) { background: rgba(0, 0, 0, 0.06); }
+.ovo-roll-pager button:disabled { opacity: 0.3; cursor: default; }
 
 .ovo-roll-count {
-    min-width: 34px;
+    min-width: 26px;
     text-align: center;
-    font-size: 13px;
-    color: rgba(0, 0, 0, 0.55);
     font-variant-numeric: tabular-nums;
 }
 
-body.night-mode-active .ovo-roll-pager {
-    background: rgba(40, 40, 44, 0.82);
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
-}
+body.night-mode-active .ovo-roll-pager { color: rgba(255, 255, 255, 0.55); }
+body.night-mode-active .ovo-roll-pager button:active:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
 
-body.night-mode-active .ovo-roll-pager button { color: rgba(255, 255, 255, 0.72); }
-body.night-mode-active .ovo-roll-pager button:disabled { color: rgba(255, 255, 255, 0.2); }
-body.night-mode-active .ovo-roll-count { color: rgba(255, 255, 255, 0.6); }
+@keyframes ovoRollIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}

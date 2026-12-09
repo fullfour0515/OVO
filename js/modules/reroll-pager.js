@@ -1,12 +1,13 @@
 // 重roll 多版本：每次重新生成前，把当前这版回复（连思考、token 记录一起）存到这一轮用户消息的 _rolls 里，
-// 新回复成为新的一版。双击聊天区域，输入框上方出现「‹ 2/3 ›」，按箭头换版本；再双击收起。
+// 新回复成为新的一版。双击聊天区，每一轮有多个版本的回复，在 token 标签旁边出现「‹ 2/3 ›」，
+// 哪一轮都能翻，已经往下聊了也能换回去；再双击收起。
 // 只有正在显示的那一版留在聊天记录里，所以进上下文的永远是你选中的那一版。
 (function () {
     'use strict';
 
     const MAX_VERSIONS = 20;
-    let pager = null;
-    let shown = false;
+    let on = false;
+    let busy = false;
 
     const clone = value => JSON.parse(JSON.stringify(value));
     const isTurnStart = m => m && (m.role === 'user' || (m.isNodeBoundary && m.nodeAction === 'start'));
@@ -17,10 +18,10 @@
         return currentChatType === 'group' ? (db.groups || []).find(g => g.id === currentChatId) : (db.characters || []).find(c => c.id === currentChatId);
     }
 
-    function lastTurnIndex(chat) {
-        const history = chat?.history || [];
-        for (let i = history.length - 1; i >= 0; i--) if (isTurnStart(history[i])) return i;
-        return -1;
+    // 这一轮回复的范围：轮首之后，到下一轮开始之前
+    function turnEnd(history, index) {
+        for (let i = index + 1; i < history.length; i++) if (isTurnStart(history[i])) return i;
+        return history.length;
     }
 
     // 重新生成前调用（_doRegenerate 里，删掉旧回复之前）
@@ -28,7 +29,7 @@
         try {
             const anchor = chat?.history?.[turnIndex];
             if (!anchor) return;
-            const live = chat.history.slice(turnIndex + 1);
+            const live = chat.history.slice(turnIndex + 1, turnEnd(chat.history, turnIndex));
             const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
             const at = Number.isInteger(anchor._rollIndex) && anchor._rollIndex <= rolls.length ? anchor._rollIndex : rolls.length;
             if (hasReply(live)) rolls[at] = clone(live);
@@ -40,90 +41,136 @@
         }
     }
 
-    function state(chat = currentChat()) {
-        const index = lastTurnIndex(chat);
-        if (index < 0) return null;
-        const anchor = chat.history[index];
-        const live = chat.history.slice(index + 1);
-        const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
+    function turnState(chat, index) {
+        const history = chat?.history || [];
+        const anchor = history[index];
+        if (!isTurnStart(anchor) || !Array.isArray(anchor._rolls) || !anchor._rolls.length) return null;
+        const end = turnEnd(history, index);
+        const live = history.slice(index + 1, end);
+        const rolls = anchor._rolls;
         const at = Number.isInteger(anchor._rollIndex) ? anchor._rollIndex : rolls.length;
-        const liveIsNew = at >= rolls.length;
-        const total = rolls.length + (liveIsNew && hasReply(live) ? 1 : 0);
-        if (!total) return null;
-        return { chat, index, anchor, live, rolls, at, total, current: Math.min(at, total - 1) };
+        const total = rolls.length + (at >= rolls.length && hasReply(live) ? 1 : 0);
+        if (total < 2) return null;
+        const target = [...live].reverse().find(m => m && m.role === 'assistant' && !m.isThinking);
+        return { chat, index, end, anchor, live, rolls, at, total, current: Math.min(at, total - 1), target };
     }
 
-    async function switchTo(target) {
+    function turns(chat = currentChat()) {
+        const list = [];
+        const history = chat?.history || [];
+        for (let i = 0; i < history.length; i++) {
+            if (!history[i]?._rolls) continue;
+            const s = turnState(chat, i);
+            if (s) list.push(s);
+        }
+        return list;
+    }
+
+    async function switchTo(anchorId, target) {
+        if (busy) return;
         if (typeof isGenerating !== 'undefined' && isGenerating) {
             if (typeof showToast === 'function') showToast('正在回复，等它说完再换');
             return;
         }
-        const s = state();
+        const chat = currentChat();
+        const index = (chat?.history || []).findIndex(m => m.id === anchorId);
+        const s = index >= 0 ? turnState(chat, index) : null;
         if (!s || target < 0 || target >= s.total || target === s.current) return;
-        const { chat, index, anchor, live, rolls, at } = s;
-        if (hasReply(live)) rolls[Math.min(at, rolls.length)] = clone(live);
-        if (!rolls[target]) return;
-        chat.history.splice(index + 1, chat.history.length - index - 1, ...clone(rolls[target]));
-        anchor._rolls = rolls;
-        anchor._rollIndex = target;
-        if (currentChatType === 'private' && typeof recalculateChatStatus === 'function') recalculateChatStatus(chat);
-        if (typeof saveCurrentChat === 'function') await saveCurrentChat();
-        else if (typeof saveData === 'function') await saveData();
-        if (typeof renderMessages === 'function') {
-            if (typeof currentPage !== 'undefined') currentPage = 1;
-            renderMessages(false, true);
+        busy = true;
+        try {
+            const { anchor, live, rolls, at, end } = s;
+            if (hasReply(live)) rolls[Math.min(at, rolls.length)] = clone(live);
+            if (!rolls[target]) return;
+            chat.history.splice(index + 1, end - index - 1, ...clone(rolls[target]));
+            anchor._rolls = rolls;
+            anchor._rollIndex = target;
+            if (currentChatType === 'private' && typeof recalculateChatStatus === 'function') recalculateChatStatus(chat);
+            if (typeof saveCurrentChat === 'function') await saveCurrentChat();
+            else if (typeof saveData === 'function') await saveData();
+            rerenderKeeping(chat, anchorId, index);
+        } finally {
+            busy = false;
         }
-        refresh();
     }
 
-    // ---------- 翻页器 ----------
+    // 重画聊天，但停在原来的位置：已加载的页数不变，这一轮的用户消息留在屏幕上原来的高度
+    function rerenderKeeping(chat, anchorId, index) {
+        if (typeof renderMessages !== 'function') return;
+        const area = document.getElementById('message-area');
+        const find = () => area && [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(anchorId)}"]`)].pop();
+        const before = find()?.getBoundingClientRect().top;
+        const pageSize = typeof MESSAGES_PER_PAGE !== 'undefined' ? MESSAGES_PER_PAGE : 20;
+        const pageOfTurn = Math.floor(Math.max(0, chat.history.length - 1 - index) / pageSize) + 1;
+        const pages = Math.max(typeof currentPage !== 'undefined' ? currentPage : 1, pageOfTurn);
+        currentPage = 1;
+        renderMessages(false, false);
+        for (let p = 2; p <= pages; p++) {
+            currentPage = p;
+            renderMessages(true, false);
+        }
+        const after = find()?.getBoundingClientRect().top;
+        if (area && before != null && after != null) {
+            area.style.scrollBehavior = 'auto';
+            area.scrollTop += after - before;
+            setTimeout(() => { area.style.scrollBehavior = ''; }, 0);
+        }
+        decorate();
+    }
 
-    function build() {
-        if (pager) return pager;
-        pager = document.createElement('div');
+    // ---------- 翻页器（跟在 token 标签后面） ----------
+
+    function makePager(anchorId) {
+        const pager = document.createElement('span');
         pager.className = 'ovo-roll-pager';
+        pager.dataset.anchor = anchorId;
         pager.innerHTML = '<button type="button" class="ovo-roll-prev" aria-label="上一版">‹</button><span class="ovo-roll-count"></span><button type="button" class="ovo-roll-next" aria-label="下一版">›</button>';
-        pager.querySelector('.ovo-roll-prev').addEventListener('click', event => { event.stopPropagation(); const s = state(); if (s) switchTo(s.current - 1); });
-        pager.querySelector('.ovo-roll-next').addEventListener('click', event => { event.stopPropagation(); const s = state(); if (s) switchTo(s.current + 1); });
-        document.body.appendChild(pager);
+        const step = delta => event => {
+            event.stopPropagation();
+            const chat = currentChat();
+            const index = (chat?.history || []).findIndex(m => m.id === pager.dataset.anchor);
+            const s = index >= 0 ? turnState(chat, index) : null;
+            if (s) switchTo(s.anchor.id, s.current + delta);
+        };
+        pager.querySelector('.ovo-roll-prev').addEventListener('click', step(-1));
+        pager.querySelector('.ovo-roll-next').addEventListener('click', step(1));
         return pager;
     }
 
-    function inChatRoom() {
-        const screen = document.getElementById('chat-room-screen');
-        return !!(screen && screen.classList.contains('active'));
+    function rowFor(area, messageId) {
+        const wrappers = [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(messageId)}"]`)];
+        const withTag = wrappers.find(w => w.querySelector('.ovo-token-tag'));
+        const wrapper = withTag || wrappers.pop();
+        return wrapper ? (wrapper.querySelector('.message-bubble-row') || wrapper) : null;
     }
 
-    function place() {
-        if (!pager) return;
-        const input = document.querySelector('#chat-room-screen > .chat-input-wrapper');
+    function decorate() {
         const area = document.getElementById('message-area');
-        const rect = (input || area)?.getBoundingClientRect();
-        if (!rect) return;
-        const bottomEdge = input ? rect.top : rect.bottom;
-        pager.style.bottom = `${Math.max(12, window.innerHeight - bottomEdge + 12)}px`;
-        pager.style.left = `${rect.left + rect.width / 2}px`;
-    }
-
-    function refresh() {
-        if (!pager) return;
-        const s = shown && inChatRoom() ? state() : null;
-        if (!s) { pager.classList.remove('visible'); if (!inChatRoom()) shown = false; return; }
-        pager.querySelector('.ovo-roll-count').textContent = `${s.current + 1}/${s.total}`;
-        pager.querySelector('.ovo-roll-prev').disabled = s.current <= 0;
-        pager.querySelector('.ovo-roll-next').disabled = s.current >= s.total - 1;
-        place();
-        pager.classList.add('visible');
+        if (!area) return;
+        const keep = new Set();
+        if (on) {
+            for (const s of turns()) {
+                if (!s.target) continue;
+                const row = rowFor(area, s.target.id);
+                if (!row) continue;
+                let pager = row.querySelector(':scope > .ovo-roll-pager');
+                if (!pager) pager = makePager(s.anchor.id);
+                pager.dataset.anchor = s.anchor.id;
+                const tag = row.querySelector(':scope > .ovo-token-tag');
+                if (tag) { if (tag.nextSibling !== pager) tag.after(pager); }
+                else if (pager.parentNode !== row || row.lastElementChild !== pager) row.appendChild(pager);
+                pager.querySelector('.ovo-roll-count').textContent = `${s.current + 1}/${s.total}`;
+                pager.querySelector('.ovo-roll-prev').disabled = s.current <= 0;
+                pager.querySelector('.ovo-roll-next').disabled = s.current >= s.total - 1;
+                keep.add(pager);
+            }
+        }
+        area.querySelectorAll('.ovo-roll-pager').forEach(p => { if (!keep.has(p)) p.remove(); });
     }
 
     function toggle() {
-        build();
-        shown = !shown;
-        if (shown && !state()) {
-            shown = false;
-            return;
-        }
-        refresh();
+        on = !on;
+        document.body.classList.toggle('ovo-roll-on', on);
+        decorate();
     }
 
     // ---------- 双击 ----------
@@ -159,10 +206,12 @@
             window.getSelection?.()?.removeAllRanges();
             toggle();
         });
+        // 聊天重画、token 标签补上、新回复出来时，把翻页器重新挂好
         let pending = 0;
-        new MutationObserver(() => {
-            if (!shown || pending) return;
-            pending = requestAnimationFrame(() => { pending = 0; refresh(); });
+        new MutationObserver(records => {
+            if (!on || pending) return;
+            if (records.every(r => [...r.addedNodes, ...r.removedNodes].every(n => n.nodeType === 1 && n.classList?.contains('ovo-roll-pager')))) return;
+            pending = requestAnimationFrame(() => { pending = 0; decorate(); });
         }).observe(area, { childList: true, subtree: true });
     }
 
@@ -176,14 +225,12 @@
             document.head.appendChild(link);
         }
         bindDoubleTap(area);
-        window.addEventListener('resize', () => shown && place());
-        window.visualViewport?.addEventListener('resize', () => shown && place());
         // 离开聊天室就收起
         const screen = document.getElementById('chat-room-screen');
-        if (screen) new MutationObserver(() => { if (!inChatRoom() && shown) { shown = false; refresh(); } }).observe(screen, { attributes: true, attributeFilter: ['class'] });
+        if (screen) new MutationObserver(() => { if (on && !screen.classList.contains('active')) toggle(); }).observe(screen, { attributes: true, attributeFilter: ['class'] });
     }
 
-    window.OvoRerollPager = { beforeRegenerate, state, switchTo, toggle };
+    window.OvoRerollPager = { beforeRegenerate, turns, switchTo, toggle, decorate };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();
