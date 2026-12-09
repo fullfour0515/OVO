@@ -137,7 +137,8 @@
         if (!Array.isArray(s.rounds) || s.rounds.length < 2) return '';
         const rows = s.rounds.map((r, i) => {
             const parts = [];
-            if (r.cached) parts.push(`命中 ${short(r.cached)}`);
+            if (r.cached) parts.push(`命中 ${short(r.cached)}${r.input ? `（${Math.round(r.cached / r.input * 100)}%）` : ''}`);
+            else if (r.input) parts.push('没命中');
             if (r.cacheWrite) parts.push(`写入 ${short(r.cacheWrite)}`);
             const value = r.input == null ? '—' : `${short((r.input || 0) + (r.output || 0))}`;
             return line(`第 ${i + 1} 次`, value, '', parts.join(' · '));
