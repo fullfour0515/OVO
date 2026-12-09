@@ -249,27 +249,10 @@ function setupWorldBookApp() {
         }
     });
 
+    // 长按不再进多选（44 不要那套操作栏），只拦掉系统长按菜单
     worldBookListContainer.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        const item = e.target.closest('.world-book-item');
-        if (item) {
-            const category = item.closest('.collapsible-section')?.dataset.category;
-            enterWorldBookMultiSelectMode(item.dataset.id, category);
-        }
+        if (e.target.closest('.world-book-item')) e.preventDefault();
     });
-    
-    worldBookListContainer.addEventListener('touchstart', (e) => {
-        const item = e.target.closest('.world-book-item');
-        if (!item) return;
-        longPressTimer = setTimeout(() => {
-            const category = item.closest('.collapsible-section')?.dataset.category;
-            enterWorldBookMultiSelectMode(item.dataset.id, category);
-        }, 500);
-    });
-    worldBookListContainer.addEventListener('mouseup', () => clearTimeout(longPressTimer));
-    worldBookListContainer.addEventListener('mouseleave', () => clearTimeout(longPressTimer));
-    worldBookListContainer.addEventListener('touchend', () => clearTimeout(longPressTimer));
-    worldBookListContainer.addEventListener('touchmove', () => clearTimeout(longPressTimer));
 
     const selectAllBtn = document.getElementById('world-book-select-all-btn');
     if (selectAllBtn) {
@@ -493,14 +476,10 @@ function setupWorldBookApp() {
         });
 
         detailListContainer.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            const item = e.target.closest('.world-book-item');
-            if (item) {
-                enterWorldBookMultiSelectMode(item.dataset.id, currentWorldBookCategory);
-            }
+            if (e.target.closest('.world-book-item')) e.preventDefault();
         });
         
-        // 长按：拖动排序；按住不动松手才进多选（在 order.js 里）
+        // 长按只用来拖动排序，不再进多选
         if (typeof ovoLongPressSort === 'function') {
             ovoLongPressSort(detailListContainer, {
                 itemSelector: '.world-book-item',
@@ -508,8 +487,7 @@ function setupWorldBookApp() {
                 onDrop: async (ids) => {
                     worldBookApplyEntryOrder(ids);
                     await saveData();
-                },
-                onHoldRelease: (item) => enterWorldBookMultiSelectMode(item.dataset.id, currentWorldBookCategory)
+                }
             });
         }
     }
