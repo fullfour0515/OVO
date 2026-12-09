@@ -50,7 +50,7 @@ vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/chat-ai/response-and
     assert.equal(prepared.body.messages[0].content[1].source.media_type, 'image/jpeg');
     assert.equal(prepared.body.messages[0].content[1].source.data, 'QUJD');
     assert.equal(prepared.body.thinking.type, 'enabled');
-    assert.equal(prepared.body.thinking.budget_tokens, 2048);
+    assert.equal(prepared.body.thinking.budget_tokens, 1024); // 档位已对齐 Kelivo budget 方言（低=1024，全 Anthropic 模型同一阶梯）
     assert.equal(prepared.headers.Authorization, undefined);
     assert.equal(prepared.headers['x-api-key'], 'secret');
 }

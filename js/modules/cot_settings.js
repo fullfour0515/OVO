@@ -345,9 +345,12 @@ const COT_POLICY_FIELDS = {
 
 function loadCotModePolicy() {
     const policy = db.cotSettings?.modePolicies?.[currentCotMode] || {};
+    // 思考程度旧值迁移：早期存过的中文名归一到新阶梯键名（'max' 本身不变，原「最高」即新「最大」）
+    const legacyEfforts = { '最低': 'minimal', '较低': 'low', '低': 'low', '中等': 'medium', '中': 'medium', '较高': 'high', '高': 'high', '极高': 'xhigh', '最高': 'max', '最大': 'max', '由模型决定': 'auto' };
     Object.entries(COT_POLICY_FIELDS).forEach(([key, id]) => {
         const input = document.getElementById(id);
-        if (input) input.value = policy[key] || '';
+        if (!input) return;
+        input.value = key === 'nativeEffort' ? (legacyEfforts[policy[key]] || policy[key] || '') : (policy[key] || '');
     });
     const quick = document.getElementById('cot-quick-reply-switch');
     if (quick) quick.checked = !!db.apiSettings?.quickReplyEnabled;

@@ -686,33 +686,48 @@ function getGeminiThinkingLevels(model) {
     return ['minimal', 'low', 'medium', 'high'];
 }
 
+// 原生思考程度：档位阶梯与数值照 Kelivo 的 Anthropic budget 方言
+// （reasoning_dialects.dart 的 _fixedBudgets：最低512/低1024/中4096/高8192/极高16000/最大32000；
+// _writeAnthropicBudget 写入时把 budget 下限钳到 1024，故最低档实际发 1024）。
+// auto 在 budget 方言下 = 不思考（不发 thinking 字段），与她在 Kelivo 里的用法一致。
+// 旧值迁移：早期界面的中文名（最高/较高/中等/较低）若被存进设置，在入口归一到键名；
+// 她现存的 'max'（原显示「最高」）在新阶梯里就是「最大」，值不变、设置不丢。
+const NATIVE_EFFORT_BUDGETS = { minimal: 512, low: 1024, medium: 4096, high: 8192, xhigh: 16000, max: 32000 };
+const NATIVE_EFFORT_ALIASES = { '最低': 'minimal', '较低': 'low', '低': 'low', '中等': 'medium', '中': 'medium', '较高': 'high', '高': 'high', '极高': 'xhigh', '最高': 'max', '最大': 'max', '由模型决定': 'auto' };
+function normalizeNativeEffort(effort) {
+    const key = String(effort || 'auto').trim();
+    if (key === 'auto' || Object.prototype.hasOwnProperty.call(NATIVE_EFFORT_BUDGETS, key)) return key;
+    return NATIVE_EFFORT_ALIASES[key] || 'auto';
+}
+
 function applyNativeThinkingConfig(body, protocol, model, thinking) {
     if (!thinking || typeof thinking !== 'object') return;
     const enabled = thinking.enabled !== false;
-    const effort = thinking.effort || 'auto';
+    const effort = normalizeNativeEffort(thinking.effort);
     if (protocol === 'anthropic') {
-        if (!enabled) {
+        // Anthropic 一律走 budget 形态（与 Kelivo 的 Anthropic budget 方言一致），
+        // 不再对新模型发 adaptive + output_config.effort。
+        delete body.output_config;
+        if (!enabled || effort === 'auto') {
+            // auto = 不思考：不发 thinking 字段
             delete body.thinking;
-            delete body.output_config;
-        } else if (/claude-(?:3[-.]7|3-5|3\.5)/i.test(model || '')) {
-            const budgets = { minimal: 1024, low: 2048, medium: 4096, high: 8192, max: 16384 };
-            const budget_tokens = effort === 'auto' ? 4096 : (budgets[effort] || 4096);
+        } else {
+            const budget_tokens = Math.max(NATIVE_EFFORT_BUDGETS[effort] || 4096, 1024);
             body.thinking = { type: 'enabled', budget_tokens };
             body.max_tokens = Math.max(body.max_tokens || 4096, budget_tokens + 1024);
-        } else {
-            body.thinking = { type: 'adaptive' };
-            if (effort !== 'auto') body.output_config = { ...(body.output_config || {}), effort };
         }
     } else if (protocol === 'gemini') {
+        // Gemini 的等级表没有「极高」，就近落到「高」（其余档位与改动前一致）
+        const gEffort = effort === 'xhigh' ? 'high' : effort;
         body.generationConfig ||= {};
         const isGemini3 = /gemini-3/i.test(model || '');
         if (isGemini3) {
-            if (enabled && effort === 'auto') {
+            if (enabled && gEffort === 'auto') {
                 // "由模型决定" means omitting the level, not forcing high.
                 delete body.generationConfig.thinkingConfig;
                 return;
             }
-            let level = enabled ? effort : 'minimal';
+            let level = enabled ? gEffort : 'minimal';
             const supported = getGeminiThinkingLevels(model) || [];
             if (!supported.includes(level)) {
                 const incompatible = thinking.incompatible || 'error';
@@ -728,11 +743,11 @@ function applyNativeThinkingConfig(body, protocol, model, thinking) {
         }
         else {
             const budgets = { minimal: 0, low: 1024, medium: 4096, high: 8192, max: 16384 };
-            body.generationConfig.thinkingConfig = enabled ? (effort === 'auto' ? { includeThoughts: true } : { thinkingBudget: budgets[effort] ?? 4096, includeThoughts: true }) : { thinkingBudget: 0 };
+            body.generationConfig.thinkingConfig = enabled ? (gEffort === 'auto' ? { includeThoughts: true } : { thinkingBudget: budgets[gEffort] ?? 4096, includeThoughts: true }) : { thinkingBudget: 0 };
         }
     } else if (protocol === 'deepseek') {
         body.thinking = { type: enabled ? 'enabled' : 'disabled' };
-        if (enabled && effort !== 'auto') body.reasoning_effort = effort;
+        if (enabled && effort !== 'auto') body.reasoning_effort = effort === 'xhigh' ? 'high' : effort;
     } else if (enabled && effort !== 'auto') body.reasoning_effort = effort;
 }
 
