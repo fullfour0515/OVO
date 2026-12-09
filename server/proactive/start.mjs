@@ -10,6 +10,13 @@ const config = {
     allowedOrigins: env.ALLOWED_ORIGINS.split(',').map(v => v.trim()).filter(Boolean),
     api: { format: env.API_FORMAT || 'openai', url: env.API_URL || '', key: env.API_KEY || '', model: env.MODEL || '', maxTokens: Number(env.MAX_TOKENS || 1024) },
     push: { url: env.PUSH_URL || '', token: env.PUSH_SEND_TOKEN || '', bark: env.BARK_URL || '', openUrl: env.OPEN_URL || '' },
+    // 查岗 MCP：填了 MCP_URL 才接，工具用不用由他决定
+    mcp: env.MCP_URL ? {
+        url: env.MCP_URL, token: env.MCP_TOKEN || '',
+        tools: (env.MCP_TOOLS || 'send_notification,await_new_screenshot,get_screenshot,get_phone_status').split(',').map(v => v.trim()).filter(Boolean),
+        timeoutMs: Number(env.MCP_TIMEOUT_SECONDS || 600) * 1000,
+        maxRounds: Number(env.MAX_TOOL_ROUNDS || 6)
+    } : null,
     checkMinutes: Number(env.CHECK_MINUTES || 5),
     presenceGraceMinutes: Number(env.PRESENCE_GRACE_MINUTES || 10)
 };

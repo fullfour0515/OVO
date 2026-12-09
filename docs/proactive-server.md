@@ -50,6 +50,15 @@ WantedBy=multi-user.target
 
 魔法屋 → 运行与通知 → 离线主动消息：开启，填服务地址（https 子域名）和 `.env` 里的 `CLIENT_TOKEN`，设沉默时长、每天上限、免打扰时段，点「保存并同步」。之后和角色聊一句，快照就会同步上去。「现在发一条试试」会立刻生成一条并推送，用来验证整条链路。
 
+## 查岗工具（可选）
+
+在 `.env` 填 `MCP_URL`（例如 `http://127.0.0.1:18770/mcp`）和 `MCP_TOKEN`，生成主动消息时会把 `MCP_TOOLS` 里列的工具交给他（默认 send_notification、await_new_screenshot、get_screenshot、get_phone_status），并在提示语后加一句「想确认她在干嘛，可以查岗；查不到就当她没回应」。调不调由他决定。
+
+- `await_new_screenshot` 等不到新图（超过 `MCP_TIMEOUT_SECONDS`，或出错）时，工具结果就是「珂珂没有回应」，不算错误。
+- 一次生成最多来回 `MAX_TOOL_ROUNDS` 轮，最后一轮不再给工具。
+- 查岗服务连不上时照常生成，只是不带工具。
+- 「查看状态」会显示他上次查了什么。
+
 ## 规则
 
 - 每隔 `CHECK_MINUTES`（默认 5）分钟检查一次。同时满足才发：开关开着、OVO 已离开超过 `PRESENCE_GRACE_MINUTES`（默认 10）分钟、不在免打扰时段、今天没到上限、距离最后一条消息 / 她最后在线 / 上一条主动消息都超过沉默时长。

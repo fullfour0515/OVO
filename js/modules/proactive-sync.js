@@ -165,6 +165,10 @@
         if (!s.apiReady) parts.push('服务器还没填 API');
         if (!s.push?.length) parts.push('服务器还没配推送');
         if (s.lastRun) parts.push(`上次：${new Date(s.lastRun.at).toLocaleString()} ${s.lastRun.result}`);
+        if (s.lastRun?.tools?.length) {
+            const names = { get_phone_status: '看了手机状态', get_screenshot: '看了截图', await_new_screenshot: '等你的新截图', send_notification: '给你发了通知' };
+            parts.push(`他查岗：${s.lastRun.tools.map(t => names[t] || t).join('、')}`);
+        }
         if (s.lastRun?.thinking) parts.push(`他当时在想：${clip(s.lastRun.thinking)}`);
         return parts.join('\n');
     }

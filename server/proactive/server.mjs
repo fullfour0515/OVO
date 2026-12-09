@@ -1,5 +1,6 @@
 // OVO 离线主动消息服务：OVO 关着的时候，按沉默时长用 API key 生成一条消息，存进收件箱并推送通知。
 // 网页打开时把收件箱里的消息拉回聊天记录。只保存最新一份聊天快照。
+import { McpClient } from './mcp.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -146,38 +147,115 @@ function reasoningText(value) {
     return '';
 }
 
-export async function generate(api, prompt, fetchImpl = fetch) {
+const NO_ANSWER = '珂珂没有回应';
+const CHECK_HINT = '想确认她在干嘛，可以查岗；查不到就当她没回应。';
+
+async function runTool(mcp, name, args, used) {
+    used.push(name);
+    try {
+        const result = await mcp.call(name, args);
+        if (name === 'await_new_screenshot' && !result.text && !result.images.length) return { text: NO_ANSWER, images: [] };
+        return result;
+    } catch (error) {
+        // 等不到新截图不是错误：没有回应本身就是给他看的信息
+        if (name === 'await_new_screenshot') return { text: NO_ANSWER, images: [] };
+        return { text: `工具没调成：${error.message}`, images: [], isError: true };
+    }
+}
+
+async function callApi(fetchImpl, url, headers, body) {
+    const response = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(`接口返回 ${response.status}：${JSON.stringify(data?.error || data || '').slice(0, 300)}`);
+    return data;
+}
+
+// options.mcp：{ url, token, tools, timeoutMs, maxRounds }，填了就把查岗工具交给他
+export async function generate(api, prompt, fetchImpl = fetch, options = {}) {
     if (!api.url || !api.key || !api.model) throw new Error('还没配置 API_URL / API_KEY / MODEL');
     const base = api.url.replace(/\/+$/, '').replace(/\/v1$/, '');
-    let response, text, reasoning = '';
-    if (api.format === 'anthropic') {
-        const messages = prompt.messages[0]?.role === 'assistant' ? [{ role: 'user', content: '[开始]' }, ...prompt.messages] : prompt.messages;
-        response = await fetchImpl(`${base}/v1/messages`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-api-key': api.key, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model: api.model, max_tokens: api.maxTokens || 1024, system: prompt.system, messages }),
-            signal: AbortSignal.timeout(180000)
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(`接口返回 ${response.status}：${JSON.stringify(data?.error || data || '').slice(0, 300)}`);
-        text = (data?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
-        reasoning = (data?.content || []).filter(block => block.type === 'thinking').map(block => block.thinking || '').join('\n\n');
-    } else {
-        response = await fetchImpl(`${base}/v1/chat/completions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${api.key}` },
-            body: JSON.stringify({ model: api.model, max_tokens: api.maxTokens || 1024, stream: false, messages: [{ role: 'system', content: prompt.system }, ...prompt.messages] }),
-            signal: AbortSignal.timeout(180000)
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(`接口返回 ${response.status}：${JSON.stringify(data?.error || data || '').slice(0, 300)}`);
-        const message = data?.choices?.[0]?.message || {};
-        const content = message.content;
-        text = Array.isArray(content) ? content.map(part => part.text || '').join('') : String(content || '');
-        reasoning = reasoningText(message.reasoning_content) || reasoningText(message.reasoning) || reasoningText(message.reasoning_text) || reasoningText(message.reasoning_details);
+    const used = options.used || [];
+    let mcp = null;
+    if (options.mcp?.url) {
+        mcp = options.mcpClient || new McpClient({ url: options.mcp.url, token: options.mcp.token, allow: options.mcp.tools || [], timeoutMs: options.mcp.timeoutMs, fetchImpl });
+        try { await mcp.connect(); } catch (error) { console.warn('查岗工具连不上，这次不带工具：', error.message); mcp = null; }
     }
-    const split = splitThinking(text);
-    const thinking = [String(reasoning || '').trim(), split.thinking].filter(Boolean).join('\n\n');
+    const tools = mcp?.tools || [];
+    // 工具真连上了才告诉他可以查岗
+    if (tools.length) {
+        const hint = options.mcp.hint || CHECK_HINT;
+        const messages = [...prompt.messages];
+        const tail = messages[messages.length - 1];
+        if (tail?.role === 'user' && typeof tail.content === 'string') {
+            const at = tail.content.lastIndexOf('\n\n现在时间：');
+            const content = at >= 0 ? `${tail.content.slice(0, at)}\n${hint}${tail.content.slice(at)}` : `${tail.content}\n${hint}`;
+            messages[messages.length - 1] = { ...tail, content };
+        }
+        prompt = { ...prompt, messages };
+    }
+    const maxRounds = Math.max(1, options.mcp?.maxRounds || 6);
+    const texts = [], reasonings = [];
+    let finalText = '';
+    try {
+        if (api.format === 'anthropic') {
+            const messages = prompt.messages[0]?.role === 'assistant' ? [{ role: 'user', content: '[开始]' }, ...prompt.messages] : [...prompt.messages];
+            const toolDefs = tools.map(tool => ({ name: tool.name, description: tool.description || '', input_schema: tool.inputSchema || { type: 'object', properties: {} } }));
+            for (let round = 0; round < maxRounds; round++) {
+                const last = round === maxRounds - 1;
+                const data = await callApi(fetchImpl, `${base}/v1/messages`, { 'Content-Type': 'application/json', 'x-api-key': api.key, 'anthropic-version': '2023-06-01' },
+                    { model: api.model, max_tokens: api.maxTokens || 1024, system: prompt.system, messages, ...(toolDefs.length ? { tools: toolDefs, ...(last ? { tool_choice: { type: 'none' } } : {}) } : {}) });
+                const blocks = data?.content || [];
+                finalText = blocks.filter(b => b.type === 'text').map(b => b.text).join('');
+                if (finalText.trim()) texts.push(finalText);
+                const thought = blocks.filter(b => b.type === 'thinking').map(b => b.thinking || '').join('\n\n');
+                if (thought) reasonings.push(thought);
+                const calls = blocks.filter(b => b.type === 'tool_use');
+                if (!calls.length || !mcp || last) break;
+                messages.push({ role: 'assistant', content: blocks });
+                const results = [];
+                for (const call of calls) {
+                    const r = await runTool(mcp, call.name, call.input, used);
+                    results.push({ type: 'tool_result', tool_use_id: call.id, is_error: !!r.isError, content: [
+                        ...(r.text || !r.images.length ? [{ type: 'text', text: r.text || '（空）' }] : []),
+                        ...r.images.map(img => ({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } }))
+                    ] });
+                }
+                messages.push({ role: 'user', content: results });
+            }
+        } else {
+            const messages = [{ role: 'system', content: prompt.system }, ...prompt.messages];
+            const toolDefs = tools.map(tool => ({ type: 'function', function: { name: tool.name, description: tool.description || '', parameters: tool.inputSchema || { type: 'object', properties: {} } } }));
+            for (let round = 0; round < maxRounds; round++) {
+                const last = round === maxRounds - 1;
+                const data = await callApi(fetchImpl, `${base}/v1/chat/completions`, { 'Content-Type': 'application/json', Authorization: `Bearer ${api.key}` },
+                    { model: api.model, max_tokens: api.maxTokens || 1024, stream: false, messages, ...(toolDefs.length ? { tools: toolDefs, ...(last ? { tool_choice: 'none' } : {}) } : {}) });
+                const message = data?.choices?.[0]?.message || {};
+                const content = message.content;
+                finalText = Array.isArray(content) ? content.map(part => part.text || '').join('') : String(content || '');
+                if (finalText.trim()) texts.push(finalText);
+                const thought = reasoningText(message.reasoning_content) || reasoningText(message.reasoning) || reasoningText(message.reasoning_text) || reasoningText(message.reasoning_details);
+                if (thought) reasonings.push(thought);
+                const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+                if (!calls.length || !mcp || last) break;
+                messages.push({ role: 'assistant', content: finalText || null, tool_calls: calls, ...(message.reasoning_content ? { reasoning_content: message.reasoning_content } : {}) });
+                const images = [];
+                for (const call of calls) {
+                    let args = {};
+                    try { args = JSON.parse(call.function?.arguments || '{}'); } catch (_) {}
+                    const r = await runTool(mcp, call.function?.name, args, used);
+                    messages.push({ role: 'tool', tool_call_id: call.id, content: r.text || (r.images.length ? '（截图在下一条）' : '（空）') });
+                    images.push(...r.images);
+                }
+                // 很多中转的 tool 消息不收图片，截图单独放一条
+                if (images.length) messages.push({ role: 'user', content: [{ type: 'text', text: '[查岗截图]' }, ...images.map(img => ({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.data}` } }))] });
+            }
+        }
+    } finally {
+        if (mcp && !options.mcpClient) await mcp.close();
+    }
+    // 他说的话以最后一轮为准；最后一轮只剩空白时，用前面说过的
+    const split = splitThinking(finalText.trim() ? finalText : texts.join('\n'));
+    const thinking = [...reasonings.map(r => String(r).trim()), split.thinking].filter(Boolean).join('\n\n');
     if (!split.text && !thinking) throw new Error('接口没有返回内容');
     return { text: split.text, thinking };
 }
@@ -239,14 +317,16 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     const reason = force ? (state.snapshot ? '' : '还没收到聊天快照') : whyNot(state, now, context);
     if (reason) return { sent: false, reason };
     try {
-        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force }), fetchImpl);
+        const used = [];
+        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force }), fetchImpl, { mcp: context.mcp, used });
+        const checked = used.length ? { tools: [...new Set(used)] } : {};
         // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
         if (!text || isSkip(text)) {
             const at = Date.now();
             store.update(next => {
                 next.lastSkipAt = at;
                 next.retryAfter = 0;
-                next.lastRun = { at, result: '他这次选择了不发', ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
+                next.lastRun = { at, result: '他这次选择了不发', ...checked, ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
             });
             return { sent: false, skipped: true, reason: '他这次选择了不发', thinking };
         }
@@ -257,7 +337,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
             next.lastProactiveAt = item.createdAt;
             next.count = { day, n: (next.count?.day === day ? next.count.n : 0) + 1 };
             next.retryAfter = 0;
-            next.lastRun = { at: item.createdAt, result: '已生成' };
+            next.lastRun = { at: item.createdAt, result: '已生成', ...checked };
         });
         const pushed = await notify(push, state.snapshot.charName || 'OVO', previewOf(text), fetchImpl);
         store.update(next => { next.lastRun.push = pushed; });

@@ -30,6 +30,14 @@ const env = [
     'BARK_URL=',
     '# Bark 通知点开后打开的网址（填 OVO 的网址）',
     'OPEN_URL=',
+    '',
+    '# 查岗 MCP（可选）：填了地址，生成时把下面这些工具交给他，用不用他自己决定',
+    'MCP_URL=',
+    'MCP_TOKEN=',
+    'MCP_TOOLS=send_notification,await_new_screenshot,get_screenshot,get_phone_status',
+    '# await_new_screenshot 最多等多久（秒），等不到就告诉他「珂珂没有回应」',
+    'MCP_TIMEOUT_SECONDS=600',
+    'MAX_TOOL_ROUNDS=6',
     ''
 ].join('\n');
 fs.writeFileSync('.env', env, { flag: 'wx', mode: 0o600 });

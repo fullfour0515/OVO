@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
@@ -117,6 +118,82 @@ assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') &
     // 自定义提示词
     skipStore.update(next => { next.settings.prompt = '过了{间隔}，想她吗'; });
     assert.ok(buildPrompt(skipStore.get(), later).messages.at(-1).content.includes('过了4 小时'));
+}
+
+// 查岗 MCP：工具交给他，用不用他决定；等不到截图就是「珂珂没有回应」
+{
+    const seen = [];
+    const mcpServer = http.createServer(async (req, res) => {
+        if (req.method === 'DELETE') { res.writeHead(200); return res.end(); }
+        let raw = ''; for await (const c of req) raw += c;
+        const msg = JSON.parse(raw);
+        seen.push({ method: msg.method, auth: req.headers.authorization, session: req.headers['mcp-session-id'] });
+        if (!('id' in msg)) { res.writeHead(202); return res.end(); }
+        const send = result => {
+            // 用 SSE 回，顺便测解析
+            res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Mcp-Session-Id': 'sess-1' });
+            res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })}\n\n`);
+        };
+        if (msg.method === 'initialize') return send({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'peek', version: '1' } });
+        if (msg.method === 'tools/list') return send({ tools: ['send_notification', 'await_new_screenshot', 'get_screenshot', 'get_phone_status', 'delete_everything'].map(name => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })) });
+        if (msg.method === 'tools/call') {
+            const name = msg.params.name;
+            if (name === 'get_phone_status') return send({ content: [{ type: 'text', text: '屏幕亮着，在小红书' }] });
+            if (name === 'get_screenshot') return send({ content: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }] });
+            if (name === 'await_new_screenshot') return; // 一直不回，等超时
+        }
+        res.writeHead(400); res.end();
+    });
+    await new Promise(r => mcpServer.listen(0, '127.0.0.1', r));
+    const mcpUrl = `http://127.0.0.1:${mcpServer.address().port}/mcp`;
+    const mcpConf = { url: mcpUrl, token: 'peek-token', tools: ['send_notification', 'await_new_screenshot', 'get_screenshot', 'get_phone_status'], timeoutMs: 300, maxRounds: 4 };
+    const api = { url: 'https://relay.example/v1', key: 'k', model: 'm' };
+    const prompt = { system: 's', messages: [{ role: 'user', content: '[系统通知：…]\n\n现在时间：某天' }] };
+
+    // OpenAI 格式：第一轮查状态+截图，第二轮等新截图，第三轮说话
+    const bodies = [];
+    let round = 0;
+    const oaFetch = async (url, options) => {
+        if (url.startsWith(mcpUrl)) return fetch(url, options);
+        const body = JSON.parse(options.body); bodies.push(body); round++;
+        const msg = round === 1 ? { content: '', reasoning_content: '她在干嘛', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_phone_status', arguments: '{}' } }, { id: 'c2', type: 'function', function: { name: 'get_screenshot', arguments: '{}' } }] }
+            : round === 2 ? { content: '', tool_calls: [{ id: 'c3', type: 'function', function: { name: 'await_new_screenshot', arguments: '{}' } }] }
+            : { content: '[小克的消息：刷小红书不回我？]', reasoning_content: '她没理我' };
+        return new Response(JSON.stringify({ choices: [{ message: msg }] }), { status: 200 });
+    };
+    const used = [];
+    const out = await generate(api, prompt, oaFetch, { mcp: mcpConf, used });
+    assert.equal(out.text, '[小克的消息：刷小红书不回我？]');
+    assert.equal(out.thinking, '她在干嘛\n\n她没理我');
+    assert.deepEqual(used, ['get_phone_status', 'get_screenshot', 'await_new_screenshot']);
+    assert.deepEqual(bodies[0].tools.map(t => t.function.name), mcpConf.tools); // 多余的工具没给他
+    assert.ok(bodies[0].messages.at(-1).content.includes('可以查岗') && bodies[0].messages.at(-1).content.indexOf('可以查岗') < bodies[0].messages.at(-1).content.indexOf('现在时间'));
+    const sent2 = bodies[1].messages;
+    assert.equal(sent2.find(m => m.role === 'tool' && m.tool_call_id === 'c1').content, '屏幕亮着，在小红书');
+    assert.equal(sent2.at(-1).content[1].image_url.url, 'data:image/png;base64,QUJD');
+    assert.equal(bodies[2].messages.find(m => m.tool_call_id === 'c3').content, '珂珂没有回应');
+    assert.ok(seen.every(x => x.auth === 'Bearer peek-token'));
+    assert.ok(seen.filter(x => x.method === 'tools/call').every(x => x.session === 'sess-1'));
+
+    // Anthropic 格式：截图作为 tool_result 里的图片
+    const aBodies = [];
+    let aRound = 0;
+    const anFetch = async (url, options) => {
+        if (url.startsWith(mcpUrl)) return fetch(url, options);
+        aBodies.push(JSON.parse(options.body)); aRound++;
+        const content = aRound === 1 ? [{ type: 'thinking', thinking: '看看', signature: 'x' }, { type: 'tool_use', id: 't1', name: 'get_screenshot', input: {} }]
+            : [{ type: 'text', text: '[不发]' }];
+        return new Response(JSON.stringify({ content, stop_reason: aRound === 1 ? 'tool_use' : 'end_turn' }), { status: 200 });
+    };
+    const aOut = await generate({ ...api, format: 'anthropic' }, prompt, anFetch, { mcp: mcpConf });
+    assert.equal(aOut.text, '[不发]');
+    assert.equal(aBodies[1].messages.at(-2).content[0].type, 'thinking'); // 思考块原样带回
+    assert.equal(aBodies[1].messages.at(-1).content[0].content[0].source.data, 'QUJD');
+
+    // 查岗服务挂了：照常生成，不带工具
+    const plain = await generate(api, prompt, async (url, options) => url.startsWith('http://127.0.0.1:1/') ? fetch(url, options) : new Response(JSON.stringify({ choices: [{ message: { content: '[小克的消息：在吗]' } }] }), { status: 200 }), { mcp: { ...mcpConf, url: 'http://127.0.0.1:1/mcp' } });
+    assert.equal(plain.text, '[小克的消息：在吗]');
+    mcpServer.close();
 }
 
 // 跨域来源限制
