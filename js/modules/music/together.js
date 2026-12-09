@@ -1,7 +1,7 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
-// 每次他在私聊里回你，上下文都带上正在放的歌、附近几句歌词、播放列表和你的歌单；
-// 他想换歌就在回复里写 [切歌：歌名]，这里接住、切歌、从显示里去掉，并在聊天里留一条灰色提示。
+// 每次他在私聊里回你，上下文都带上歌手、歌名、最近 4 句歌词、播放列表和你的歌单；
+// 他想换歌就在回复里写 [切歌：歌名]，列表里没有就去曲库搜，切歌后从显示里去掉，并在聊天里留一条灰色提示。
 (function () {
     'use strict';
     const KEY = 'ovoMusicTogether';
@@ -58,17 +58,17 @@
         if (character) pushEvent(character, `一起听结束了，一起听了 ${fmt((Date.now() - s.startedAt) / 1000)}`);
     }
 
-    function lyricWindow() {
+    // 作词作曲编曲之类的署名行不算歌词
+    const CREDIT = /^\s*(?:作词|作曲|编曲|作詞|作曲|編曲|词|詞|曲|制作人?|製作人?|监制|監製|和声|和聲|混音|录音|錄音|母带|母帶|吉他|贝斯|貝斯|鼓|键盘|鍵盤|弦乐|弦樂|出品|发行|發行|统筹|統籌|策划|企划|OP|SP|ISRC|Lyrics?(?:\s*by)?|Lyricist|Composer|Composed\s*by|Written\s*by|Arrange[rd]?(?:\s*by)?|Producer|Produced\s*by|Mix(?:ed|ing)?(?:\s*by)?|Master(?:ed|ing)?(?:\s*by)?)\s*[：:/]/i;
+    function lyricWindow(t) {
         const p = P(); const st = p?.state; if (!st || !Array.isArray(st.lyric) || !st.lyric.length) return '';
         const now = (p.audio && Number.isFinite(p.audio.currentTime) ? p.audio.currentTime : (lib()?.position || 0)) + (st.lyricOffset || 0);
-        const lines = st.lyric.filter(l => l.text);
+        const title = t ? norm(t.name) : '';
+        const lines = st.lyric.filter(l => l.text && !CREDIT.test(l.text) && !(title && norm(l.text).startsWith(title) && /[-—–]/.test(l.text)));
         let idx = -1;
         for (let i = 0; i < lines.length; i++) { if (lines[i].time <= now) idx = i; else break; }
-        if (idx < 0) return lines.slice(0, 3).map(l => `  ${l.text}`).join('\n') + '\n（还在前奏）';
-        return lines.slice(Math.max(0, idx - 2), idx + 4).map((l, i, arr) => {
-            const real = Math.max(0, idx - 2) + i;
-            return `${real === idx ? '▶ ' : '  '}${l.text}`;
-        }).join('\n');
+        if (idx < 0) return '';
+        return lines.slice(Math.max(0, idx - 3), idx + 1).map(l => l.text).join('\n');
     }
 
     function prompt(character) {
@@ -79,14 +79,12 @@
         const t = p?.current?.() || find(d.current);
         const status = p?.state?.status;
         const playing = status === 'playing' || status === 'buffering' || status === 'loading';
-        const pos = p?.audio && Number.isFinite(p.audio.currentTime) && p.audio.src ? p.audio.currentTime : (d.position || 0);
-        const dur = p?.audio && Number.isFinite(p.audio.duration) ? p.audio.duration : (t?.duration || 0);
         const out = [];
         out.push(`你和${me}正在一起听歌，已经一起听了 ${fmt((Date.now() - s.startedAt) / 1000)}。`);
         if (t) {
-            out.push(`现在${playing ? '正在放' : '停在'}：${label(t)}${t.album ? '（' + t.album + '）' : ''}，${fmt(pos)}${dur ? ' / ' + fmt(dur) : ''}${playing ? '' : '（暂停中）'}`);
-            const ly = lyricWindow();
-            out.push(ly ? `这会儿唱到的歌词：\n${ly}` : '这首歌暂时没拿到歌词。');
+            out.push(`歌手：${t.artist || '未知'}\n歌名：${t.name || '未知'}${playing ? '' : '\n（暂停中）'}`);
+            const ly = lyricWindow(t);
+            out.push(ly ? `最近的歌词：\n${ly}` : (p?.state?.lyric?.length ? '还在前奏，没开唱。' : '这首歌暂时没拿到歌词。'));
         } else out.push('现在还没放歌。');
 
         let listed = 0;
@@ -107,7 +105,7 @@
         const liked = take(d.liked || []);
         if (liked.length) out.push(`${me}点了喜欢的歌：${liked.map(label).join('；')}`);
 
-        out.push(`想换歌就在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只能挑上面出现过的歌，写了就会直接切过去放。这个标记不会显示给${me}。`);
+        out.push(`想换歌就在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]。上面列表里有的直接切；没有的会去曲库搜，搜到就放。这个标记不会显示给${me}。`);
         return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
     }
 
@@ -140,17 +138,53 @@
         const query = found[found.length - 1][1];
         const t = pick(query);
         const p = P();
-        if (!t || !p) {
-            window.showToast?.(`${charName(character)}想放「${query}」，歌单里没找到`);
-            return cleaned;
-        }
-        try {
-            const queue = lib().queue || [];
-            const idx = queue.indexOf(t.key);
-            p.play(t.key, idx >= 0 ? { index: idx } : {});
-        } catch (_) {}
+        if (!p) return cleaned;
+        if (!t) { void searchAndPlay(query, character); return cleaned; }
+        playTrack(t);
         pushEvent(character, `${charName(character)}切到了：${label(t)}`);
         return cleaned;
+    }
+
+    function playTrack(t) {
+        const p = P(), d = lib(); if (!p || !d) return;
+        try {
+            const queue = d.queue || (d.queue = []);
+            let idx = queue.indexOf(t.key);
+            if (idx < 0) {
+                // 搜来的歌插在当前这首后面，放完接着原来的列表
+                const ci = queue.indexOf(d.current);
+                idx = ci >= 0 ? ci + 1 : queue.length;
+                queue.splice(idx, 0, t.key);
+            }
+            void Promise.resolve(p.play(t.key, { index: idx })).catch(() => {});
+        } catch (_) {}
+    }
+
+    // 列表里没有就去曲库搜，挑歌名歌手最贴的那首
+    async function searchAndPlay(query, character) {
+        const Prov = window.MusicProviders, Lib = L();
+        if (!Prov || !Lib) { window.showToast?.(`${charName(character)}想放「${query}」，没找到`); return; }
+        const parts = String(query).split(/\s*(?:—|–|--| - |\/)\s*/);
+        const qName = norm(parts[0]), qArtist = norm(parts.slice(1).join(''));
+        try {
+            const keyword = parts.filter(Boolean).join(' ');
+            const result = await Prov.run('search', keyword, db.musicSettings?.source);
+            const tracks = Lib.remember(result?.tracks || []);
+            if (!tracks.length) throw new Error('empty');
+            const score = tr => {
+                const n = norm(tr.name), a = norm(tr.artist); let sc = 0;
+                if (n === qName) sc = 100; else if (n && qName && (n.includes(qName) || qName.includes(n))) sc = 50;
+                if (qArtist) { if (a === qArtist) sc += 40; else if (a && (a.includes(qArtist) || qArtist.includes(a))) sc += 20; }
+                return sc;
+            };
+            const best = tracks.reduce((b, tr) => score(tr) > score(b) ? tr : b, tracks[0]);
+            Promise.resolve(Lib.save?.()).catch(() => {});
+            if (!activeFor(character)) return;
+            playTrack(best);
+            pushEvent(character, `${charName(character)}搜到并切到了：${label(best)}`);
+        } catch (_) {
+            window.showToast?.(`${charName(character)}想放「${query}」，曲库里没搜到`);
+        }
     }
 
     window.OvoMusicTogether = { get, activeFor, start, end, prompt, handleCommands, pick };
