@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { xxhash64Hex } from './xxhash64.mjs';
 import {
-    SYSTEM_INSTRUCTION, applyAnthropicMessagesProtocolConstraints, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
+    SYSTEM_INSTRUCTION, applyAnthropicMessagesProtocolConstraints, applyOutputLimits, claudeMaxOutput, claudeOAuthDeviceId, claudeOAuthHeaders,
     encodeClaudeOAuthRequest, parseAuthorizationCode, parseClaudeOAuthUsage,
 } from './claude-oauth.mjs';
 import { createOAuthServer, CredentialStore, SettingsStore, normalizeCacheSettings, openAiToAnthropicBody, anthropicToOpenAiResponse, openAiUsage, AnthropicSseToOpenAi } from './server.mjs';
@@ -61,7 +61,7 @@ assert.equal(parsed.system[1].cache_control.ttl, '1h');
 assert.equal(parsed.system[2].text, 'You are someone.');
 assert.equal(parsed.tools[0].name, '_get_weather');
 assert.equal(parsed.tools[0].cache_control.ttl, '1h');
-assert.equal(parsed.max_tokens, 64000);
+assert.equal(parsed.max_tokens, 100000); // opus-4-6 上限已对齐 Kelivo 的 128000，请求 100000 原样保留
 const userId = JSON.parse(parsed.metadata.user_id);
 assert.equal(userId.device_id, 'd'.repeat(64));
 assert.equal(userId.session_id, 'sess-0001');
@@ -156,6 +156,35 @@ console.log('✓ 提示缓存三档编码（关 / 5m / 默认 1h）');
     assert.equal(wireParsed.thinking.type, 'enabled');
 }
 console.log('✓ Kelivo 协议约束（带 thinking 删采样参数 / 无 thinking 原样保留）');
+
+// 4d) 输出上限按模型定（复刻 Kelivo _claudeMaxOutput + applyClaudeOAuthOutputLimits）
+assert.equal(claudeMaxOutput('claude-opus-4-6'), 128000);
+assert.equal(claudeMaxOutput('claude-sonnet-4-6'), 128000);
+assert.equal(claudeMaxOutput('claude-opus-4-1-20250805'), 32000);
+assert.equal(claudeMaxOutput('claude-opus-4-5-20251101'), 64000);
+assert.equal(claudeMaxOutput('claude-haiku-4-5-20251001'), 64000);
+assert.equal(claudeMaxOutput('claude-3-5-sonnet-20241022'), 8192);
+assert.equal(claudeMaxOutput('claude-3-haiku'), 8000); // Kelivo 猜测器原正则只认裸 id/点斜杠后缀，带日期后缀的走它目录命中，不在本函数口径内
+assert.equal(claudeMaxOutput('claude-fable-5'), 128000);
+assert.equal(claudeMaxOutput('something-else'), 64000);
+{
+    // 她 Kelivo 日志的原样配方：max_tokens 128000 + budget 32000 → 全部原样通过
+    const logShape = { model: 'claude-opus-4-6', max_tokens: 128000, thinking: { type: 'enabled', budget_tokens: 32000 }, messages: [{ role: 'user', content: 'x' }] };
+    applyOutputLimits(logShape);
+    assert.equal(logShape.max_tokens, 128000);
+    assert.equal(logShape.thinking.budget_tokens, 32000);
+    const over = { model: 'claude-opus-4-6', max_tokens: 200000, messages: [] };
+    applyOutputLimits(over);
+    assert.equal(over.max_tokens, 128000); // 超上限 → 钳到 128000
+    const missing = { model: 'claude-opus-4-6', messages: [] };
+    applyOutputLimits(missing);
+    assert.equal(missing.max_tokens, 128000); // 没给 → 补到该模型上限
+    const bigBudget = { model: 'claude-opus-4-6', max_tokens: 128000, thinking: { type: 'enabled', budget_tokens: 200000 }, messages: [] };
+    applyOutputLimits(bigBudget);
+    assert.equal(bigBudget.thinking.budget_tokens, 124000); // reserve 4000 → budget 上限 128000-4000
+    assert.equal(bigBudget.max_tokens, 128000);
+}
+console.log('✓ 输出上限按模型（opus-4-6 → 128000）');
 
 // 4c) 用量解析（fixture 按 Kelivo parseClaudeOAuthUsage 的字段口径推导）
 const legacyUsage = parseClaudeOAuthUsage({

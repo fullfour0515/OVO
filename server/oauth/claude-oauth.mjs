@@ -181,9 +181,49 @@ function billingHeader(text) {
     return `x-anthropic-billing-header: cc_version=${versionState.current}.${fingerprint}; cc_entrypoint=cli; cch=00000;`;
 }
 
-// applyClaudeOAuthOutputLimits（maxOutput 未配置 → 上限 64000）
+// 复刻 Kelivo model_defaults_guesser 的 _claudeMaxOutput：OAuth 输出上限按模型定，
+// 不是全模型一刀切（claude-opus-4-6 是 128000，与她 Kelivo 请求日志里的 max_tokens 一致）。
+function normalizeGuesserId(modelId) {
+    let id = String(modelId || '').toLowerCase();
+    const at = id.lastIndexOf('@');
+    if (at > 0) {
+        const suffix = id.slice(at + 1);
+        if (suffix && [...suffix].every(ch => ch >= '0' && ch <= '9')) id = id.slice(0, at);
+    }
+    return id;
+}
+
+const CLAUDE_VERSION_PATTERN = /claude-(?:(opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?!\d))?|(\d+)(?:[.-](\d{1,2})(?!\d))?-(opus|sonnet|haiku))(?:$|[._:@/-])/;
+
+function parseClaudeVersion(id) {
+    const match = CLAUDE_VERSION_PATTERN.exec(id);
+    if (!match) return null;
+    const major = Number.parseInt(match[2] ?? match[4], 10);
+    if (!Number.isFinite(major)) return null;
+    return {
+        family: match[1] ?? match[6],
+        major,
+        minor: Number.parseInt(match[3] ?? match[5] ?? '0', 10),
+    };
+}
+
+export function claudeMaxOutput(modelId) {
+    const id = normalizeGuesserId(modelId);
+    const version = parseClaudeVersion(id);
+    if ((version && version.major === 5) || /claude-(?:fable|mythos)-5(?:$|[._:@/-])/.test(id)) return 128000;
+    if (version && version.major === 4) {
+        if (version.family === 'opus' && version.minor <= 1) return 32000;
+        if ((version.family === 'opus' || version.family === 'sonnet') && version.minor >= 6) return 128000;
+    }
+    if (/claude-3-haiku(?:$|[._:/])/.test(id)) return 8000;
+    if (id.includes('claude-3-5-sonnet') || id.includes('claude-3.5-sonnet')) return 8192;
+    return 64000;
+}
+
+// applyClaudeOAuthOutputLimits：上限取该模型的 maxOutput（claudeMaxOutput），
+// 以下钳制与 thinking 预算调整与 Kelivo 原函数逐项一致。
 export function applyOutputLimits(body) {
-    const ceiling = 64000;
+    const ceiling = claudeMaxOutput(body && body.model);
     const requested = body.max_tokens;
     body.max_tokens = typeof requested === 'number' && Number.isFinite(requested)
         ? Math.min(Math.max(Math.trunc(requested), 1), ceiling)
