@@ -319,7 +319,8 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         let content = msg.content;
         
         // 去掉可能存在的首尾括号，避免双重括号
-        let cleanContent = msg.content.replace(/^\[\s*|\s*\]$/g, '');
+        // 只在整句被一对括号包住时去掉；开头是 [warm] 这种语气标签的不能动
+        let cleanContent = /^\[[^\[\]]*\]$/.test(msg.content.trim()) ? msg.content.trim().slice(1, -1).trim() : msg.content;
 
         if (msg.role === 'user') {
             if (msg.type === 'visual') {
@@ -349,6 +350,11 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
             messages.push({role, content});
         }
     });
+
+    // 刚接通还没人说话时，补一句接通提示让他先开口（有的接口不允许第一条就是他的）
+    if (!messages.some(m => m.role === 'user')) {
+        messages.splice(1, 0, { role: 'user', content: `[${chat.myName}的${callType === 'video' ? '画面/环境音' : '环境音'}：${callType === 'video' ? '视频' : '电话'}接通了]` });
+    }
 
     // === 插入 CoT 序列 (如果开启) ===
     let useCharCot = false;

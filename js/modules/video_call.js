@@ -1051,18 +1051,10 @@ const VideoCallModule = {
         if (this.state.initialAiResponse) {
             await this.parseAndAddAiResponse(this.state.initialAiResponse);
         } else {
-            if (this.state.callType === 'video') {
-                setTimeout(() => {
-                    this.addMessage('ai', 'visual', `[ 镜头微微晃动，${name} 似乎正在调整角度 ]`);
-                }, 500);
-                setTimeout(() => {
-                    this.addMessage('ai', 'voice', `“……信号这下稳定了吗？让我看看你。”`);
-                }, 1500);
-            } else {
-                setTimeout(() => {
-                    this.addMessage('ai', 'voice', `“喂？听得到吗？”`);
-                }, 1000);
-            }
+            // 不再塞一句写死的中文开场白，接通后让他自己开口（用什么语言、带什么语气由他和世界书决定）
+            setTimeout(() => {
+                if (this.state.isCallActive && !this.state.currentCallContext.length) this.triggerAiReply();
+            }, 800);
         }
     },
 
@@ -1779,7 +1771,9 @@ const VideoCallModule = {
             const text = String(item.content || '').trim();
             if (!text) return;
             const isAi = item.role === 'ai';
-            const body = item.type === 'visual' ? `（${text}）` : text;
+            const spoken = (isAi && item.type !== 'visual' && typeof MinimaxTTSService !== 'undefined' && MinimaxTTSService.formatVoiceTranscript)
+                ? (MinimaxTTSService.formatVoiceTranscript(text) || text) : text;
+            const body = item.type === 'visual' ? `（${text}）` : spoken;
             const content = `[${isAi ? charName : myName}的消息：${body}]`;
             const ts = Math.max(last + 1, Number(item.timestamp) || 0);
             last = ts;
