@@ -384,6 +384,20 @@ function collapseStickerPartsForAI(parts) {
 
 
 // MCP 工具回合是好几次非流式请求：把它们的 token 合成一条，挂到这一轮回复的小标签上
+// iOS 上隔一会儿再发，Safari 常把已经断掉的连接拿来复用，第一下直接 Load failed，
+// 请求根本没发出去。网络层失败（不是中止、不是接口报错）就自动再试一次。
+async function fetchRetryingStaleConnection(url, init) {
+    try { return await fetch(url, init); }
+    catch (error) {
+        const aborted = error?.name === 'AbortError' || init?.signal?.aborted;
+        if (aborted || !(error instanceof TypeError)) throw error;
+        console.warn('[OVO] network error, retrying once:', error.message);
+        await new Promise(resolve => setTimeout(resolve, 600));
+        if (init?.signal?.aborted) throw error;
+        return fetch(url, init);
+    }
+}
+
 function mergeToolTokenRecords(records) {
     const list = (records || []).filter(Boolean);
     if (!list.length) return null;
@@ -1040,7 +1054,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         });
                         const definitions = (lastToolDefinitions || []).map(tool => tool.function).filter(Boolean)
                             .map(fn => ({ name: fn.name, description: fn.description || '', input_schema: fn.parameters || { type: 'object', properties: {} } }));
-                        toolRequestBody = { ...prepared.body, messages: [...prepared.body.messages, ...extra], stream: false };
+                        const tailed = extra.length && window.OvoCacheMode?.markTail ? window.OvoCacheMode.markTail(extra) : extra;
+                        const breakpointsBefore = (JSON.stringify(prepared.body).match(/"cache_control"/g) || []).length;
+                        toolRequestBody = { ...prepared.body, messages: [...prepared.body.messages, ...(breakpointsBefore < 4 ? tailed : extra)], stream: false };
                         if (definitions.length) {
                             toolRequestBody.tools = definitions;
                             // 开着思考时官方只允许 auto / none
@@ -1070,9 +1086,18 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         toolEndpoint = `${url}/v1beta/models/${model}:generateContent?key=${getRandomValue(key)}`;
                     } else {
                         const { __ovoThinking: _ignoredThinking, ...baseBody } = requestBody;
+                        // 和平时一样给系统提示词、历史末尾打缓存断点，再给这次请求的末尾打一个
+                        let toolMessages = input.messages;
+                        const cacheMode = window.OvoCacheMode;
+                        if (cacheMode) {
+                            try {
+                                toolMessages = cacheMode.applyOpenAiBreakpoints(toolMessages, cacheMode.historyBreakpoints(toolMessages), baseBody.model || model);
+                                if (toolMessages.length > toolBaseLength) toolMessages = cacheMode.markTail(toolMessages, baseBody.model || model);
+                            } catch (error) { toolMessages = input.messages; }
+                        }
                         toolRequestBody = {
                             ...baseBody,
-                            messages: input.messages,
+                            messages: toolMessages,
                             ...(apiConfig.customBody || {}),
                             stream: false,
                             ...(input.tools && input.tools.length ? { tools: input.tools, tool_choice: input.forceFinal ? 'none' : input.requireTool ? 'required' : 'auto' } : { tools: undefined, tool_choice: undefined })
@@ -1085,7 +1110,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     if (!toolTokenRecords.length && window.OvoCacheMode) { try { window.OvoCacheMode.recordRequest(chat.id, toolRequestBody); } catch (error) { /* 诊断失败不影响回复 */ } }
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
                     let toolResponse;
-                    try { toolResponse = await fetch(toolEndpoint, {
+                    try { toolResponse = await fetchRetryingStaleConnection(toolEndpoint, {
                         method: 'POST',
                         headers: toolHeaders || (provider === 'gemini' ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }),
                         body: JSON.stringify(toolRequestBody),
@@ -1168,7 +1193,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 history: historySlice, systemPrompt, scope: isBackground ? 'background' : isSummary ? 'summary' : 'chat', memberId: replyOptions.member?.id || '', roundId: replyTask?.id || ''
             }) : null;
             try {
-                const preparedResponse = await fetch(targetEndpoint, {
+                const preparedResponse = await fetchRetryingStaleConnection(targetEndpoint, {
                     method: 'POST', headers: targetHeaders, body: JSON.stringify(targetBody),
                     signal: requestAbortController ? requestAbortController.signal : undefined
                 });

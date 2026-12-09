@@ -65,6 +65,7 @@
                 firstByteMs: record.headersAt ? record.headersAt - sentAt : null,
                 firstOutputMs: record.firstOutputAt ? record.firstOutputAt - sentAt : null,
                 totalMs: Math.max(0, doneAt - sentAt),
+                ...(record.contextTurns ? { contextTurns: record.contextTurns } : {}),
                 ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {})
             };
             decorate(target);
@@ -159,6 +160,7 @@
             <div class="ovo-tk-head"><span>合计</span><b>${total.toLocaleString()} <small>tokens</small></b></div>
             ${s.model ? `<div class="ovo-tk-model">${String(s.model).replace(/[<>&]/g, '')}</div>` : ''}
             ${s.estimated ? '<div class="ovo-tk-note">接口这次没回传用量，下面是估算</div>' : ''}
+            ${s.contextTurns ? `<div class="ovo-tk-section">${line('上下文轮数', `${s.contextTurns} 轮`)}</div>` : ''}
             <div class="ovo-tk-section">${line('输入', (s.input || 0).toLocaleString())}
             ${bar([{ cls: 'hit', value: cached }, { cls: 'write', value: write }, { cls: 'miss', value: fresh }])}
             ${line('缓存命中', cached.toLocaleString(), 'hit', `${hitRate}%`)}

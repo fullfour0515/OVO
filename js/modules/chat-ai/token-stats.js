@@ -202,12 +202,22 @@ const ChatTokenStats = (() => {
             if (modal?.classList.contains('visible')) { try { openTokenDistributionModal(modal.dataset.chatId,modal.dataset.chatType || 'private',reason); } catch (_) {} }
         },60);
     }
+    // 上下文轮数：一个气泡不算一轮，同一边连着发的算一轮，你发一轮、他回一轮
+    function contextTurns(history) {
+        if (!Array.isArray(history)) return undefined;
+        let turns = 0, side = '';
+        history.forEach(m => {
+            if (!m || m.isThinking || (m.role !== 'user' && m.role !== 'assistant')) return;
+            if (m.role !== side) { turns++; side = m.role; }
+        });
+        return turns;
+    }
     function record(chat,type,body,settings,meta = {}) {
         if (meta.history) meta = { ...meta,historyTexts:historyTexts(chat,type,meta.history,settings,meta.memberId) };
         const owner = findChat(chat.id,type) || chat, candidates = type === 'auxiliary' ? [] : sources(chat,type,meta.systemPrompt || ''), stats = analyze(body,settings,candidates,meta);
         const r = { id:`token-${Date.now()}-${++sequence}`,roundId:meta.roundId || `turn-${chat.history?.at(-1)?.id || Date.now()}`,at:Date.now(),model:stats.model,protocol:settings.apiProtocol || settings.provider || 'openai_chat',
             scope:meta.scope || 'chat',memberId:meta.memberId || '',estimatedInput:stats.total,method:stats.method,mediaUnknown:stats.mediaUnknown,messageCount:stats.messageCount,fingerprint:stats.fingerprint,
-            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),status:'sending',usage:null };
+            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
         owner._tokenRequests = [...(owner._tokenRequests || []).slice(-29),r]; sessions.set(r,{ owner,chat,type });
         if (typeof Worker !== 'undefined') refine(stats).then(() => { const next = analyze(body,settings,candidates,meta); r.estimatedInput = next.total; r.method = next.method; r.details = next.details.map(d => ({ key:d.key,name:d.name,value:d.value })); changed(owner.id,type); }).catch(() => {});
         changed(owner.id,type); return r;

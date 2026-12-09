@@ -274,6 +274,20 @@
         return { ...message, content };
     }
 
+    // 工具回合里每次请求末尾再打一个断点：下一次请求就能从缓存读到上一次的工具结果，
+    // 不用每轮把前面的工具往返重新按原价算。最多 4 个断点，满了就不加。
+    function markTail(messages, model) {
+        if (!enabled() || !Array.isArray(messages) || !messages.length) return messages;
+        if (model != null && !/claude|anthropic|opus|sonnet|haiku/i.test(String(model))) return messages;
+        const used = (JSON.stringify(messages).match(/"cache_control"/g) || []).length;
+        if (used >= 4) return messages;
+        const list = messages.slice();
+        // 只给你这边的消息（工具结果）打：他那边末尾可能是思考块，不能带断点
+        if (list[list.length - 1]?.role === 'assistant') return messages;
+        list[list.length - 1] = markPart(list[list.length - 1]);
+        return list;
+    }
+
     // OpenAI-format relays in front of Claude accept the same marker on content parts. Only Claude
     // models get it, since other providers may reject unknown fields.
     // When the latest-turn protection moves injected messages in front of the current turn, the
@@ -361,5 +375,5 @@
         return report;
     }
 
-    window.OvoCacheMode = { enabled, longTtl, cacheMarker, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
+    window.OvoCacheMode = { enabled, longTtl, cacheMarker, markTail, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
 })();
