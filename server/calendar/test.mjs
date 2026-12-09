@@ -29,7 +29,7 @@ const TZ = 'Asia/Taipei';
     const tzEvent = parseEvents('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:开会\r\nDTSTART;TZID=America/New_York:20261210T090000\r\nDTEND;TZID=America/New_York:20261210T100000\r\nEND:VEVENT\r\nEND:VCALENDAR', TZ)[0];
     assert.equal(formatLocal(tzEvent.start.utc, TZ), '2026-12-10 周四 22:00');
     const allDay = buildEvent({ uid: 'b', title: '纪念日', start: parseWhen('2026-12-24', TZ), alarmMinutes: 0 });
-    assert.ok(allDay.includes('DTSTART;VALUE=DATE:20261224') && allDay.includes('DTEND;VALUE=DATE:20261225') && allDay.includes('TRIGGER:PT9H'));
+    assert.ok(allDay.includes('DTSTART;VALUE=DATE:20261224') && allDay.includes('DTEND;VALUE=DATE:20261225') && allDay.includes('TRIGGER:PT0S'));
 }
 
 // ---- 假 iCloud ----

@@ -93,8 +93,8 @@ export function buildEvent({ uid, title, start, end, notes = '', location = '', 
     if (author) lines.push(`X-OVO-AUTHOR:${escapeText(author)}`);
     if (alarmMinutes !== null && alarmMinutes !== undefined && Number.isFinite(Number(alarmMinutes))) {
         const minutes = Math.max(0, Math.round(Number(alarmMinutes)));
-        // 全天日程的提醒按当天 0 点往前算，0 分钟就改成当天早上 9 点
-        const trigger = start.allDay && minutes === 0 ? 'PT9H' : `-PT${minutes}M`;
+        // 全天日程的提醒按当天 0 点往前算，0 就是当天 00:00 响（和她日历里原来那些信一样）
+        const trigger = minutes === 0 ? 'PT0S' : `-PT${minutes}M`;
         lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(title)}`, `TRIGGER:${trigger}`, 'END:VALARM');
     }
     lines.push('END:VEVENT', 'END:VCALENDAR');
