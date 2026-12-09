@@ -1732,7 +1732,10 @@
     const data = message.mcpActivity || {};
     const status = data.status || 'success';
     const detail = data.detail || '';
+    const callName = data.toolName || data.title || 'MCP';
+    const mark = status === 'running' ? '…' : (status === 'failed' || status === 'error') ? '（失败）' : '';
     return `
+      <button type="button" class="mcp-call-line ${escapeHtml(status)}" data-mcp-call-toggle>调用：${escapeHtml(callName)}${mark}</button>
       <div class="mcp-message-card ${escapeHtml(status)}" data-mcp-activity-id="${escapeHtml(data.id || '')}">
         <div class="mcp-message-head">
           <span class="mcp-message-source">${escapeHtml(data.connectionName || 'MCP')}</span>
@@ -1752,11 +1755,14 @@
       const expanded = card.classList.contains('expanded');
       const container = document.createElement('div');
       container.innerHTML = renderMessageCard({ mcpActivity: cardData });
-      const updatedCard = container.firstElementChild;
+      const updatedCard = container.querySelector('.mcp-message-card');
       if (expanded && cardData.detail) {
         updatedCard.classList.add('expanded');
         updatedCard.querySelector('[data-mcp-card-toggle]').textContent = '收起执行详情';
       }
+      const line = card.previousElementSibling;
+      const updatedLine = container.querySelector('.mcp-call-line');
+      if (line && line.classList.contains('mcp-call-line') && updatedLine) line.replaceWith(updatedLine);
       card.replaceWith(updatedCard);
     });
   }
@@ -2047,6 +2053,12 @@
     });
     els.importInput.addEventListener('change', () => importConnections(els.importInput.files[0]));
     document.addEventListener('click', event => {
+      const callLine = event.target.closest('[data-mcp-call-toggle]');
+      if (callLine) {
+        const wrapper = callLine.closest('.mcp-activity-wrapper') || callLine.parentElement;
+        if (wrapper) wrapper.classList.toggle('mcp-call-open');
+        return;
+      }
       const toggle = event.target.closest('[data-mcp-card-toggle]');
       if (!toggle) return;
       const card = toggle.closest('.mcp-message-card');

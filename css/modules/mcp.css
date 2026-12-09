@@ -979,6 +979,41 @@ body.night-mode-active {
   max-width: 100%;
 }
 
+/* 平时只显示一行「调用：工具名」，透明底黑字；点一下才展开原来的卡片 */
+.message-wrapper.mcp-activity-wrapper {
+  margin-bottom: 2px;
+}
+.mcp-activity-wrapper + .message-wrapper:not(.mcp-activity-wrapper) {
+  margin-top: 6px;
+}
+.mcp-call-line {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 1px 10px;
+  margin: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1f2326;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-call-line.running { opacity: 0.6; }
+body.night-mode-active .mcp-call-line { color: #e6ecef; }
+.mcp-activity-wrapper .mcp-message-card { display: none; }
+.mcp-activity-wrapper.mcp-call-open .mcp-message-card {
+  display: flex;
+  margin-top: 4px;
+  margin-bottom: 8px;
+}
+
 .mcp-message-card {
   --mcp-chat-surface: #f8fbfd;
   --mcp-chat-border: #dce8ef;
