@@ -25,7 +25,32 @@ function setupWorldBookApp() {
     }
     
     const manualWbBtn = document.getElementById('wb-method-manual-btn');
+    // 世界书首页的 ➕ 是新建一本书；书里面的 ➕ 直接新建条目（见 detailAddBtn）
+    if (addWbActionSheet) {
+        const t = addWbActionSheet.querySelector('.action-sheet-title');
+        if (t) t.textContent = '新建一本书';
+    }
+    if (manualWbBtn) manualWbBtn.textContent = '空白新书';
     if (manualWbBtn) {
+        manualWbBtn.addEventListener('click', () => {
+            if (addWbActionSheet) addWbActionSheet.classList.remove('visible');
+            wbCreateShelf();
+        });
+    }
+    function wbOpenNewEntry(bookPath) {
+        currentEditingWorldBookId = null;
+        editWorldBookForm.reset();
+        worldBookCategoryInput.value = bookPath || '';
+        document.querySelector('input[name="world-book-position"][value="before"]').checked = true;
+        document.getElementById('world-book-global').checked = false;
+        document.getElementById('world-book-always-on').checked = true;
+        document.getElementById('world-book-weight').value = 100;
+        document.getElementById('world-book-keywords-group').style.display = 'none';
+        wbSetEditReturn(bookPath ? 'world-book-detail-screen' : 'world-book-screen');
+        switchScreen('edit-world-book-screen');
+    }
+    window.wbOpenNewEntry = wbOpenNewEntry;
+    if (false) {
         manualWbBtn.addEventListener('click', () => {
             if (addWbActionSheet) addWbActionSheet.classList.remove('visible');
             currentEditingWorldBookId = null;
@@ -179,7 +204,10 @@ function setupWorldBookApp() {
         if (await saveData() === false) return;
         showToast('世界书条目已保存');
         renderWorldBookList();
-        switchScreen('world-book-screen');
+        if (wbEditReturnTarget === 'world-book-detail-screen' && currentWorldBookCategory) {
+            renderWorldBookDetailList(currentWorldBookCategory);
+            switchScreen('world-book-detail-screen');
+        } else switchScreen('world-book-screen');
     });
 
     worldBookListContainer.addEventListener('click', e => {
@@ -349,6 +377,7 @@ function setupWorldBookApp() {
             db.groups.forEach(group => {
                 if (group.worldBookIds) group.worldBookIds = group.worldBookIds.filter(id => !idsToDelete.includes(id));
             });
+            wbRemoveShelf(cat);
             await saveData();
             renderWorldBookList();
             deleteCategoryModal.classList.remove('visible');
@@ -361,6 +390,7 @@ function setupWorldBookApp() {
         db.worldBooks.forEach(book => {
             if (worldBookInCategory(book, cat)) book.category = '';
         });
+        wbRemoveShelf(cat);
         await saveData();
         renderWorldBookList();
         deleteCategoryModal.classList.remove('visible');
@@ -385,7 +415,7 @@ function setupWorldBookApp() {
     const detailAddBtn = document.getElementById('detail-add-world-book-btn');
     if (detailAddBtn) {
         detailAddBtn.addEventListener('click', () => {
-            if (addWbActionSheet) addWbActionSheet.classList.add('visible');
+            wbOpenNewEntry(currentWorldBookCategory || '');
         });
     }
 
@@ -469,6 +499,7 @@ function setupWorldBookApp() {
                         document.getElementById('world-book-keywords').value = Array.isArray(book.keywords) ? book.keywords.join(', ') : '';
                         document.getElementById('world-book-weight').value = book.weight !== undefined ? book.weight : 100;
                         
+                        wbSetEditReturn('world-book-detail-screen');
                         switchScreen('edit-world-book-screen');
                     }
                 }

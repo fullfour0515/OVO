@@ -271,7 +271,7 @@ const performFullSave = async () => {
         await dexieDB.myStickers.bulkPut(db.myStickers);
         if (dexieDB.archives) await dexieDB.archives.bulkPut(db.archives || []);
 
-        const allSettingKeys = [...globalSettingKeys, 'worldBookCategoryOrder'];
+        const allSettingKeys = [...globalSettingKeys, 'worldBookCategoryOrder', 'worldBookShelves'];
         const settingsPromises = allSettingKeys.map(key => {
             if (db[key] !== undefined) {
                 if (key === 'statusStorageSettings' && window.StatusStorage) return window.StatusStorage.persistSetting(db[key]);
@@ -373,7 +373,7 @@ const saveGlobalSettings = async (keys) => {
     try {
         const allSettingKeys = Array.isArray(keys) && keys.length
             ? Array.from(new Set(keys))
-            : [...globalSettingKeys, 'worldBookCategoryOrder'];
+            : [...globalSettingKeys, 'worldBookCategoryOrder', 'worldBookShelves'];
         const promises = allSettingKeys
             .filter(key => db[key] !== undefined)
             .map(key => key === 'statusStorageSettings' && window.StatusStorage
@@ -543,6 +543,7 @@ const loadData = async () => {
     }, {});
 
     db.worldBookCategoryOrder = settings.worldBookCategoryOrder || null;
+    db.worldBookShelves = Array.isArray(settings.worldBookShelves) ? settings.worldBookShelves : [];
 
     globalSettingKeys.forEach(key => {
         const defaultValue = {

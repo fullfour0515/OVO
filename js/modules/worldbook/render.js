@@ -35,8 +35,11 @@ function renderWorldBookList(expandedCategory = null) {
         });
     }
 
-    document.getElementById('no-world-books-placeholder').style.display = filteredBooks.length === 0 ? 'block' : 'none';
-    if (filteredBooks.length === 0) {
+    // 空书（新建了还没写条目的）只在不搜索不筛选时列出来
+    const plainView = !searchKeyword && (!filterSelect || filterSelect.value === 'all');
+    const emptyShelves = plainView ? wbShelfNames().filter(n => !(db.worldBooks || []).some(b => worldBookRootName(b) === n)) : [];
+    document.getElementById('no-world-books-placeholder').style.display = (filteredBooks.length === 0 && !emptyShelves.length) ? 'block' : 'none';
+    if (filteredBooks.length === 0 && !emptyShelves.length) {
         return;
     }
 
@@ -61,6 +64,8 @@ function renderWorldBookList(expandedCategory = null) {
             currentLevel = currentLevel[part]._children;
         }
     });
+
+    emptyShelves.forEach(n => { if (!categoryTree[n]) categoryTree[n] = { _books: [], _children: Object.create(null) }; });
 
     // 递归渲染分类树
     function renderCategoryNode(nodeName, nodeData, level = 0, parentPath = '') {
@@ -166,6 +171,9 @@ function renderWorldBookList(expandedCategory = null) {
                     if (!parentPath && Array.isArray(db.worldBookCategoryOrder)) {
                         db.worldBookCategoryOrder = db.worldBookCategoryOrder.map(k => k === nodeName ? trimmed : k);
                     }
+                    if (!parentPath && Array.isArray(db.worldBookShelves)) {
+                        db.worldBookShelves = db.worldBookShelves.map(k => k === nodeName ? trimmed : k);
+                    }
                     await saveData();
                     renderWorldBookList();
                     showToast('分类名已修改');
@@ -182,6 +190,13 @@ function renderWorldBookList(expandedCategory = null) {
                         let cat = worldBookCategoryPath(b.category);
                         if (cat === fullPath || cat.startsWith(`${fullPath}/`)) count++;
                     });
+                    if (count === 0) {
+                        // 空书：确认一下直接删
+                        if (!confirm(`删掉空的「${nodeName}」？`)) return;
+                        wbRemoveShelf(fullPath);
+                        saveData().then(() => renderWorldBookList());
+                        return;
+                    }
                     
                     pendingWbCategoryDelete = { category: fullPath, count };
                     document.getElementById('wb-delete-category-modal-title').textContent = `删除分类「${nodeName}」`;
@@ -213,7 +228,7 @@ function renderWorldBookList(expandedCategory = null) {
             keyOf: el => (el.dataset.category || '').split(/[\/\\]/)[0],
             enabled: () => !isWorldBookMultiSelectMode && !(document.getElementById('world-book-search-input')?.value || '').trim() && (document.getElementById('world-book-filter-select')?.value || 'all') === 'all',
             onDrop: async (keys) => {
-                const all = Object.keys(Object.fromEntries((db.worldBooks || []).map(b => [typeof worldBookRootName === 'function' ? worldBookRootName(b) : b.category, 1])));
+                const all = [...new Set([...(db.worldBooks || []).map(b => worldBookRootName(b)), ...wbShelfNames()])];
                 const rest = (db.worldBookCategoryOrder || []).filter(k => !keys.includes(k));
                 db.worldBookCategoryOrder = [...keys, ...rest.filter(k => all.includes(k))];
                 await saveData();

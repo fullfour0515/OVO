@@ -221,3 +221,62 @@ function ovoLongPressSort(container, opts) {
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();
+
+// --- 书（根分类）：首页 ➕ 新建一本空书，点进去再写条目，条目不用再填分类 ---
+function wbShelfNames() {
+    return (typeof db !== 'undefined' && Array.isArray(db.worldBookShelves)) ? db.worldBookShelves.filter(n => typeof n === 'string' && n.trim()) : [];
+}
+function wbRemoveShelf(path) {
+    const root = String(path || '').split(/[\/\\]/)[0];
+    if (Array.isArray(db.worldBookShelves)) db.worldBookShelves = db.worldBookShelves.filter(n => n !== root);
+    if (Array.isArray(db.worldBookCategoryOrder) && !(db.worldBooks || []).some(b => worldBookRootName(b) === root)) {
+        db.worldBookCategoryOrder = db.worldBookCategoryOrder.filter(n => n !== root);
+    }
+}
+async function wbCreateShelf() {
+    const raw = prompt('新书叫什么？');
+    if (raw === null) return;
+    const name = raw.trim().replace(/[\/\\]/g, '');
+    if (!name) return showToast('书名不能为空，也不能带斜杠');
+    const exists = wbShelfNames().includes(name) || (db.worldBooks || []).some(b => worldBookRootName(b) === name);
+    if (!exists) {
+        db.worldBookShelves = [...wbShelfNames(), name];
+        const order = Array.isArray(db.worldBookCategoryOrder) ? db.worldBookCategoryOrder.slice()
+            : worldBookSortRootNames([...new Set((db.worldBooks || []).map(worldBookRootName))]);
+        if (!order.includes(name)) order.push(name);
+        db.worldBookCategoryOrder = order;
+        await saveData();
+        renderWorldBookList();
+    }
+    currentWorldBookCategory = name;
+    document.getElementById('world-book-detail-title').textContent = name;
+    renderWorldBookDetailList(name);
+    switchScreen('world-book-detail-screen');
+}
+
+// 编辑条目页：从哪进来就回哪去
+let wbEditReturnTarget = 'world-book-screen';
+function wbSetEditReturn(target) {
+    wbEditReturnTarget = target || 'world-book-screen';
+    const back = document.querySelector('#edit-world-book-screen .back-btn');
+    if (back) back.setAttribute('data-target', wbEditReturnTarget);
+}
+
+// 编辑条目页：条目分类整块藏掉（归属由所在的书决定），注入位置做小，正文框拉长
+(function wbTidyEntryForm() {
+    const run = () => {
+        const cat = document.getElementById('world-book-category');
+        const group = cat && cat.closest('.form-group');
+        if (group) group.classList.add('wb-hidden-category');
+        const form = document.getElementById('edit-world-book-form');
+        if (form) form.classList.add('wb-entry-form');
+        const radio = form && form.querySelector('.radio-group');
+        if (radio) {
+            radio.classList.add('wb-pos-seg');
+            const outer = radio.parentElement;
+            if (outer && outer.classList.contains('form-group')) outer.classList.add('wb-pos-row');
+        }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+    setTimeout(run, 1500);
+})();
