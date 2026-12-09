@@ -7,6 +7,9 @@ function getChatRequestHistory(chat, chatType = 'private') {
     const historyLimit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.floor(rawLimit) : 20;
     const isRequestMessage = message => message && !message.isMomentsActivity && !message.isUserNicknameNotice;
     let historySlice = (chat.history || []).filter(isRequestMessage).slice(-historyLimit);
+    // 手动上下文起点：设了起点就从起点起全部发送，不再按条数滚动。
+    const contextStartIndex = chatType === 'private' && window.OvoCacheMode ? window.OvoCacheMode.contextStartIndex(chat) : -1;
+    if (contextStartIndex >= 0) historySlice = (chat.history || []).slice(contextStartIndex).filter(isRequestMessage);
 
     // 节点系统：上下文截断与记忆隔离
     if (chatType === 'private' && chat.activeNodeId && chat.nodes) {
@@ -103,14 +106,15 @@ function getChatRequestHistory(chat, chatType = 'private') {
 
 function serializeChatHistoryForGemini(chat, chatType, historySlice, apiConfig = {}, replyOptions = {}, latestTurnProtectionEnabled = false) {
     let lastMsgTimeForAI = 0;
-    const contents = historySlice.map(msg => {
+    const cacheMode = chatType === 'private' && !!window.OvoCacheMode?.enabled();
+    const contents = historySlice.map((msg, index) => {
         const role = (msg.role === 'assistant' || msg.role === 'char') && (!replyOptions.member || msg.senderId === replyOptions.member.id) ? 'model' : 'user';
         let prefix = '';
         const currentMsgTime = msg.timestamp;
         const timeDiff = currentMsgTime - lastMsgTimeForAI;
         const isSameDay = new Date(currentMsgTime).toDateString() === new Date(lastMsgTimeForAI).toDateString();
 
-       if (lastMsgTimeForAI === 0 || timeDiff > 20 * 60 * 1000 || !isSameDay) {
+       if (!cacheMode && (lastMsgTimeForAI === 0 || timeDiff > 20 * 60 * 1000 || !isSameDay)) {
            const dateObj = new Date(currentMsgTime);
            const timeStr = `${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())} ${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
 
@@ -198,6 +202,9 @@ function serializeChatHistoryForGemini(chat, chatType, historySlice, apiConfig =
             parts[0].text = '[id:' + msg.id + ']\n' + parts[0].text;
         }
 
+        const cacheSuffix = cacheMode ? window.OvoCacheMode.suffixFor(chat, chatType, msg, historySlice[index + 1]) : '';
+        if (cacheSuffix) parts.push({ text: cacheSuffix });
+
         return { role, parts, ...(latestTurnProtectionEnabled && msg.id ? { __ovoMessageId: msg.id } : {}) };
     });
 
@@ -207,8 +214,9 @@ function serializeChatHistoryForGemini(chat, chatType, historySlice, apiConfig =
 function serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig = {}, replyOptions = {}, latestTurnProtectionEnabled = false) {
     const messages = [];
     let lastMsgTimeForAI = 0;
+    const cacheMode = chatType === 'private' && !!window.OvoCacheMode?.enabled();
 
-    historySlice.forEach(msg => {
+    historySlice.forEach((msg, index) => {
        let content;
        let prefix = '';
 
@@ -216,7 +224,7 @@ function serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig = 
        const timeDiff = currentMsgTime - lastMsgTimeForAI;
        const isSameDay = new Date(currentMsgTime).toDateString() === new Date(lastMsgTimeForAI).toDateString();
 
-       if (lastMsgTimeForAI === 0 || timeDiff > 20 * 60 * 1000 || !isSameDay) {
+       if (!cacheMode && (lastMsgTimeForAI === 0 || timeDiff > 20 * 60 * 1000 || !isSameDay)) {
            const dateObj = new Date(currentMsgTime);
            const timeStr = `${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())} ${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
            prefix = `[system: ${timeStr}]\n`;
@@ -313,6 +321,12 @@ function serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig = 
        }
 
        const role = (msg.role === 'assistant' || msg.role === 'char') && (!replyOptions.member || msg.senderId === replyOptions.member.id) ? 'assistant' : 'user';
+
+       const cacheSuffix = cacheMode ? window.OvoCacheMode.suffixFor(chat, chatType, msg, historySlice[index + 1]) : '';
+       if (cacheSuffix) {
+           if (typeof content === 'string') content += cacheSuffix;
+           else if (Array.isArray(content)) content.push({ type: 'text', text: cacheSuffix });
+       }
 
        if (Array.isArray(content) && content.every(c => c.type === 'text')) {
             messages.push({ role: role, content: content.map(c => c.text).join(''), ...(latestTurnProtectionEnabled && msg.id ? { __ovoMessageId: msg.id } : {}) });
@@ -444,9 +458,10 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
     if (!chat) return;
     const backgroundReason = replyOptions.backgroundReason || 'inactivity';
     const backgroundSpeaker = replyOptions.member ? (replyOptions.member.groupNickname || replyOptions.member.realName) : chat.realName;
-    const backgroundInstruction = backgroundReason === 'followUp'
+    const backgroundInstruction = (backgroundReason === 'followUp'
         ? `[系统通知：你刚刚已经回复过用户，但用户暂时还没有接话。请以${backgroundSpeaker}的身份，根据最近对话、人设、关系与当前时间，自然地追加一轮较简短的表达。可以补充刚想到的内容、延续上一话题、分享情绪或轻微追问；不要解释为何再次发送，不要提及系统、概率或等待规则，不要重复上一轮，也不要责怪或催促用户回复。]`
-        : `[系统通知：距离上次互动已有一段时间。请以${backgroundSpeaker}的身份主动发起新话题，或自然地延续之前的对话。]`;
+        : `[系统通知：距离上次互动已有一段时间。请以${backgroundSpeaker}的身份主动发起新话题，或自然地延续之前的对话。]`)
+        + (chatType === 'private' && window.OvoCacheMode?.enabled() ? `\n\n${window.OvoCacheMode.timeTag(Date.now(), chat)}` : '');
     const latestTurnProtectionEnabled = !isBackground && !isSummary && !!db.apiSettings?.latestTurnProtectionEnabled;
     let latestTurnIds = [];
     const recordLatestTurnProtectionCheck = check => {
@@ -611,6 +626,14 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             const userWeather = await window.WeatherService.getUserWeatherPrompt(chat);
             if (charWeather || userWeather) {
                 weatherText = `\n<environment>\n${charWeather ? charWeather + '\n' : ''}${userWeather ? userWeather + '\n' : ''}</environment>\n`;
+            }
+            // 缓存友好模式：天气不进系统提示词，变了才挂到这轮最后一条用户消息上。
+            if (window.OvoCacheMode?.enabled()) {
+                const envText = weatherText.trim();
+                if (envText && !isBackground && window.OvoCacheMode.stampEnvironment(chat, historySlice, envText) && typeof saveCharacter === 'function') {
+                    try { await saveCharacter(chat.id); } catch (error) { console.warn('[CacheMode] 保存天气标记失败:', error); }
+                }
+                weatherText = '';
             }
         }
 

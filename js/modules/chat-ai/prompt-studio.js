@@ -275,15 +275,22 @@
         const world = getActiveWorldBooksContents(character);
         const charAge = calculateAge(character.birthday);
         const userAge = calculateAge(character.myBirthday);
-        const charLocalTime = character.enableDynamicTimezone && character.charTimezone ? (getLocalTimeInTimezone(character.charTimezone) || '') : '';
-        const userLocalTime = character.myEnableDynamicTimezone && character.myTimezone ? (getLocalTimeInTimezone(character.myTimezone) || '') : '';
-        const currentTime = charLocalTime || `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日 ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        // 缓存友好模式：系统提示词里只放固定的时区，具体时间由每轮用户消息末尾的 <current_time> 给出。
+        const cacheMode = !!window.OvoCacheMode?.enabled();
+        const charTz = character.enableDynamicTimezone && character.charTimezone ? character.charTimezone : '';
+        const userTz = character.myEnableDynamicTimezone && character.myTimezone ? character.myTimezone : '';
+        const charLocalTime = charTz ? (cacheMode ? `${charTz} 时区，按 <current_time> 换算` : (getLocalTimeInTimezone(charTz) || '')) : '';
+        const userLocalTime = userTz ? (cacheMode ? `${userTz} 时区，按 <current_time> 换算` : (getLocalTimeInTimezone(userTz) || '')) : '';
+        const cacheTimeText = '最新一条用户消息末尾 <current_time> 里的时间';
+        const currentTime = cacheMode ? cacheTimeText : (charLocalTime || `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日 ${pad(now.getHours())}:${pad(now.getMinutes())}`);
         const charNotice = [];
         if (character.enableDynamicAge && charAge.age) charNotice.push(`[系统提示] 你的出生日期是${charAge.birthday}，${charAge.isBirthday ? `今天是你${charAge.age}岁的生日` : `你现在${charAge.age}岁`}。`);
-        if (charLocalTime) charNotice.push(`[系统提示] 你当前所在地的当地时间是：${charLocalTime} (${character.charTimezone})。`);
+        if (charTz && cacheMode) charNotice.push(`[系统提示] 你所在地的时区是 ${charTz}，当地时间请按消息里的 <current_time> 自行换算。`);
+        else if (charLocalTime) charNotice.push(`[系统提示] 你当前所在地的当地时间是：${charLocalTime} (${character.charTimezone})。`);
         const userNotice = [];
         if (character.myEnableDynamicAge && userAge.age) userNotice.push(`[系统提示] 与你对话的用户出生于${userAge.birthday}，${userAge.isBirthday ? `今天是其${userAge.age}岁生日` : `现在${userAge.age}岁`}。`);
-        if (userLocalTime) userNotice.push(`[系统提示] 用户当前所在地的当地时间是：${userLocalTime} (${character.myTimezone})。`);
+        if (userTz && cacheMode) userNotice.push(`[系统提示] 用户所在地的时区是 ${userTz}，<current_time> 就是用户那边的时间。`);
+        else if (userLocalTime) userNotice.push(`[系统提示] 用户当前所在地的当地时间是：${userLocalTime} (${character.myTimezone})。`);
         const activeNode = character.activeNodeId && character.nodes ? character.nodes.find(node => node.id === character.activeNodeId) : null;
         const nodeText = activeNode ? `<node_directive>\n当前剧情节点：${activeNode.name}\n${activeNode.prompt || ''}\n</node_directive>` : '';
         const minReply = Number(character.replyCountMin) || 3;
@@ -295,7 +302,7 @@
         const autoFavorite = character.characterAutoFavoriteEnabled ? `【消息收藏功能】\n你可以主动收藏用户发送的重要消息。使用 [FAVORITE:消息ID:收藏寄语]，只收藏用户消息，不要过度收藏，且不在对话中提及收藏行为。` : '';
         return {
             '当前时间': currentTime,
-            '当前日期': `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日`,
+            '当前日期': cacheMode ? cacheTimeText : `${now.getFullYear()}年${pad(now.getMonth() + 1)}月${pad(now.getDate())}日`,
             '角色当地时间': charLocalTime,
             '用户当地时间': userLocalTime,
             '天气信息': opts.weatherText || '',

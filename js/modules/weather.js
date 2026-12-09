@@ -2,7 +2,7 @@
 
 class WeatherService {
     constructor() {
-        this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24小时缓存
+        this.CACHE_DURATION = 60 * 60 * 1000; // 1小时缓存
         this.cache = {};
         try {
             const savedCache = localStorage.getItem('ovo_weather_cache');

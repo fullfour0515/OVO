@@ -106,6 +106,8 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     }
 
     messagesToRender.forEach((msg, index) => {
+        const contextDivider = currentChatType === 'private' ? window.OvoCacheMode?.dividerFor(chat, msg) : null;
+        if (contextDivider) fragment.appendChild(contextDivider);
         const currentMsgTime = msg.timestamp;
         const timeDiff = currentMsgTime - lastMsgTime;
         const isSameDay = new Date(currentMsgTime).toDateString() === new Date(lastMsgTime).toDateString();

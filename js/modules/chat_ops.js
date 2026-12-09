@@ -230,6 +230,7 @@ function handleMessageLongPress(messageWrapper, x, y) {
         });
     }
 
+    if (currentChatType === 'private' && window.OvoCacheMode) menuItems.push(...window.OvoCacheMode.menuItems(chat, message));
     menuItems.push({label: '删除', action: () => enterMultiSelectMode(messageId)});
     if (!isInvisibleMessage) {
         menuItems.push({label: '多选收藏', action: () => enterMultiSelectMode(messageId, 'favorite')});
