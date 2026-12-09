@@ -9,6 +9,8 @@
 
     const STORAGE_KEY = 'ovo_cache_friendly_mode';
     const SWITCH_ID = 'ovo-cache-mode-switch';
+    const TTL_KEY = 'ovo_cache_ttl';
+    const TTL_SWITCH_ID = 'ovo-cache-ttl-switch';
     const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
     function enabled() {
@@ -17,6 +19,16 @@
 
     function setEnabled(value) {
         try { localStorage.setItem(STORAGE_KEY, value ? '1' : '0'); } catch (_) { /* 写不进去就保持默认开 */ }
+    }
+
+    // 缓存保留多久：默认 1 小时（写入按 2 倍计价，读取不变），关掉就是 5 分钟（写入 1.25 倍）。
+    // 所有断点用同一个档，Anthropic 要求长档断点在短档前面，统一就不会撞上。
+    function longTtl() {
+        try { return localStorage.getItem(TTL_KEY) !== '5m'; } catch (_) { return true; }
+    }
+
+    function cacheMarker() {
+        return longTtl() ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
     }
 
     const pad = n => String(n).padStart(2, '0');
@@ -150,7 +162,12 @@
 
     function mountSwitch() {
         const existing = document.getElementById(SWITCH_ID);
-        if (existing) { existing.checked = enabled(); return true; }
+        if (existing) {
+            existing.checked = enabled();
+            const ttl = document.getElementById(TTL_SWITCH_ID);
+            if (ttl) ttl.checked = longTtl();
+            return true;
+        }
         const anchor = document.getElementById('time-perception-switch');
         const row = anchor && anchor.closest('.kkt-item');
         if (!row) return false;
@@ -172,7 +189,27 @@
             setEnabled(input.checked);
             if (typeof showToast === 'function') showToast(input.checked ? '已开启缓存友好模式' : '已关闭缓存友好模式');
         });
+        mountTtlSwitch(item);
         return true;
+    }
+
+    function mountTtlSwitch(afterRow) {
+        if (document.getElementById(TTL_SWITCH_ID)) return;
+        const item = document.createElement('div');
+        item.className = 'kkt-item';
+        item.innerHTML =
+            '<div class="kkt-item-label" style="display:block; min-width:0;">缓存保留 1 小时' +
+            '<p class="kkt-item-hint">关掉是 5 分钟。1 小时档写入贵一点，隔几分钟到一小时再回消息时更省</p></div>' +
+            '<div class="kkt-item-control"><label class="kkt-switch">' +
+            `<input type="checkbox" id="${TTL_SWITCH_ID}"><span class="kkt-slider"></span>` +
+            '</label></div>';
+        afterRow.parentNode.insertBefore(item, afterRow.nextSibling);
+        const input = item.querySelector('input');
+        input.checked = longTtl();
+        input.addEventListener('change', () => {
+            try { localStorage.setItem(TTL_KEY, input.checked ? '1h' : '5m'); } catch (_) { /* 写不进去就保持默认 1 小时 */ }
+            if (typeof showToast === 'function') showToast(input.checked ? '缓存保留 1 小时' : '缓存保留 5 分钟');
+        });
     }
 
     if (!mountSwitch()) {
@@ -195,7 +232,7 @@
     function applyAnthropicBreakpoints(body, historyMark) {
         if (!enabled() || !body || typeof body !== 'object') return body;
         if (JSON.stringify(body).includes('"cache_control"')) return body;
-        const marker = { type: 'ephemeral' };
+        const marker = cacheMarker();
         if (typeof body.system === 'string' && body.system.trim()) {
             body.system = [{ type: 'text', text: body.system, cache_control: marker }];
         } else if (Array.isArray(body.system) && body.system.length) {
@@ -223,7 +260,7 @@
     }
 
     function markPart(message) {
-        const marker = { type: 'ephemeral' };
+        const marker = cacheMarker();
         if (!message) return message;
         if (typeof message.content === 'string') {
             if (!message.content) return message;
@@ -324,5 +361,5 @@
         return report;
     }
 
-    window.OvoCacheMode = { enabled, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
+    window.OvoCacheMode = { enabled, longTtl, cacheMarker, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
 })();
