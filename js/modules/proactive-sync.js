@@ -102,7 +102,9 @@
                 const chat = db.characters.find(c => c.id === item.chatId);
                 if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
                 const before = new Set((chat.history || []).map(m => m.id));
-                await handleAiReplyContent(item.text, chat, item.chatId, 'private', true, false, {});
+                // 思考原文包回 <thinking>，交给 OVO 现成的思考块折叠显示，不进上下文
+                const raw = item.thinking ? `<thinking>${String(item.thinking).replace(/<\/?(thinking|think)>/gi, '')}</thinking>\n${item.text}` : item.text;
+                await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, {});
                 (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; });
                 if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
                 done.add(item.id);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt } from './server.mjs';
+import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -43,6 +43,7 @@ assert.equal(whyNot(store.get(), Date.now(), context), '');
 let result = await runOnce(context, { fetchImpl: fakeFetch });
 assert.equal(result.sent, true);
 assert.equal(result.item.text, '[小克的消息：醒了没]\n[小克的消息：想你]');
+assert.equal(result.item.thinking, '想她');
 const apiCall = calls.find(c => c.url === 'https://relay.example/v1/chat/completions');
 assert.equal(apiCall.body.messages[0].content, 'SYS');
 assert.match(apiCall.body.messages.at(-1).content, /2 小时/);
@@ -71,6 +72,14 @@ assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 17, 0), { quietStart: '00:30', qu
 assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 2, 0), { quietStart: '00:30', quietEnd: '08:30', timezone: 'Asia/Taipei' }), false);
 assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 15, 0), { quietStart: '23:00', quietEnd: '07:00', timezone: 'Asia/Taipei' }), true);
 assert.equal(previewOf('[小克的表情包：抱抱]'), '[表情包]');
+
+// 思考原文：reasoning_content 字段、Anthropic thinking 块都留下来
+const reply = body => async () => new Response(JSON.stringify(body), { status: 200 });
+const api = { url: 'https://relay.example/v1', key: 'k', model: 'm' };
+const tinyPrompt = { system: 's', messages: [{ role: 'user', content: 'hi' }] };
+assert.deepEqual(await generate(api, tinyPrompt, reply({ choices: [{ message: { content: '[小克的消息：在吗]', reasoning_content: '她该醒了' } }] })), { text: '[小克的消息：在吗]', thinking: '她该醒了' });
+assert.deepEqual(await generate({ ...api, format: 'anthropic' }, tinyPrompt, reply({ content: [{ type: 'thinking', thinking: '想她' }, { type: 'text', text: '[小克的消息：早]' }] })), { text: '[小克的消息：早]', thinking: '想她' });
+assert.deepEqual(await generate(api, tinyPrompt, reply({ choices: [{ message: { content: '没闭合的思考</think>[小克的消息：嗯]' } }] })), { text: '[小克的消息：嗯]', thinking: '没闭合的思考' });
 
 // 跨域来源限制
 assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer ' + context.clientToken, Origin: 'https://evil.example' } })).status, 403);

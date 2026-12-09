@@ -115,14 +115,26 @@ export function buildPrompt(state, now) {
     return { system: snapshot.systemPrompt, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
 }
 
-function stripThinking(text) {
-    return String(text || '').replace(/<(thinking|think)>[\s\S]*?<\/\1>/gi, '').replace(/^[\s\S]*?<\/(thinking|think)>/i, '').trim();
+// 正文里混着的 <thinking>/<think> 拆出来，不丢
+export function splitThinking(text) {
+    const parts = [];
+    let rest = String(text || '').replace(/<(thinking|think)>([\s\S]*?)<\/\1>/gi, (_, __, inner) => { parts.push(inner.trim()); return ''; });
+    const orphan = rest.match(/^([\s\S]*?)<\/(thinking|think)>/i);
+    if (orphan) { parts.unshift(orphan[1].trim()); rest = rest.slice(orphan[0].length); }
+    return { text: rest.trim(), thinking: parts.filter(Boolean).join('\n\n') };
+}
+
+function reasoningText(value) {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.map(reasoningText).join('');
+    if (value && typeof value === 'object') return reasoningText(value.text) || reasoningText(value.content) || reasoningText(value.thinking);
+    return '';
 }
 
 export async function generate(api, prompt, fetchImpl = fetch) {
     if (!api.url || !api.key || !api.model) throw new Error('还没配置 API_URL / API_KEY / MODEL');
     const base = api.url.replace(/\/+$/, '').replace(/\/v1$/, '');
-    let response, text;
+    let response, text, reasoning = '';
     if (api.format === 'anthropic') {
         const messages = prompt.messages[0]?.role === 'assistant' ? [{ role: 'user', content: '[开始]' }, ...prompt.messages] : prompt.messages;
         response = await fetchImpl(`${base}/v1/messages`, {
@@ -134,6 +146,7 @@ export async function generate(api, prompt, fetchImpl = fetch) {
         const data = await response.json().catch(() => null);
         if (!response.ok) throw new Error(`接口返回 ${response.status}：${JSON.stringify(data?.error || data || '').slice(0, 300)}`);
         text = (data?.content || []).filter(block => block.type === 'text').map(block => block.text).join('');
+        reasoning = (data?.content || []).filter(block => block.type === 'thinking').map(block => block.thinking || '').join('\n\n');
     } else {
         response = await fetchImpl(`${base}/v1/chat/completions`, {
             method: 'POST',
@@ -143,12 +156,14 @@ export async function generate(api, prompt, fetchImpl = fetch) {
         });
         const data = await response.json().catch(() => null);
         if (!response.ok) throw new Error(`接口返回 ${response.status}：${JSON.stringify(data?.error || data || '').slice(0, 300)}`);
-        const content = data?.choices?.[0]?.message?.content;
+        const message = data?.choices?.[0]?.message || {};
+        const content = message.content;
         text = Array.isArray(content) ? content.map(part => part.text || '').join('') : String(content || '');
+        reasoning = reasoningText(message.reasoning_content) || reasoningText(message.reasoning) || reasoningText(message.reasoning_text) || reasoningText(message.reasoning_details);
     }
-    text = stripThinking(text);
-    if (!text) throw new Error('接口没有返回内容');
-    return text;
+    const split = splitThinking(text);
+    if (!split.text) throw new Error('接口没有返回内容');
+    return { text: split.text, thinking: [String(reasoning || '').trim(), split.thinking].filter(Boolean).join('\n\n') };
 }
 
 // ---------- 推送 ----------
@@ -208,8 +223,8 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     const reason = force ? (state.snapshot ? '' : '还没收到聊天快照') : whyNot(state, now, context);
     if (reason) return { sent: false, reason };
     try {
-        const text = await generate(api, buildPrompt(state, now), fetchImpl);
-        const item = { id: randomUUID(), chatId: state.snapshot.chatId, text, createdAt: Date.now() };
+        const { text, thinking } = await generate(api, buildPrompt(state, now), fetchImpl);
+        const item = { id: randomUUID(), chatId: state.snapshot.chatId, text, ...(thinking ? { thinking } : {}), createdAt: Date.now() };
         const day = zonedParts(item.createdAt, state.settings.timezone).day;
         store.update(next => {
             next.inbox = [...(next.inbox || []), item].slice(-50);
