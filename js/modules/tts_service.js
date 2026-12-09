@@ -126,12 +126,16 @@ const TTSService = {
         if (this.audioContextActivated) return true;
         
         try {
-            // 播放一个极短的静音音频来激活音频播放权限
-            const silentAudio = new Audio();
+            // iOS 只给“在点击里播过的那个 audio 元素”放行，所以解锁的就是之后一直复用的这个
+            if (!this.sharedAudio) this.sharedAudio = new Audio();
+            const silentAudio = this.sharedAudio;
+            if (this.currentAudio === silentAudio) return true;
             // 使用一个极短的空白MP3（大约0.1秒）
             silentAudio.src = 'data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAADhAC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7v////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AAAA8UxhdmM1OC4xMzQAAAAAAAAAAAAAAAAkAAAAAAAAAAOEaGMGmgAAAAAAAAAAAAAAAAAAAAD/+xDEAAPAAAGkAAAAIAAANIAAAARMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==';
             silentAudio.volume = 0.01;
             await silentAudio.play();
+            silentAudio.pause();
+            silentAudio.volume = 1;
             this.audioContextActivated = true;
             console.log('[TTS] 音频上下文已激活');
             return true;
@@ -143,6 +147,15 @@ const TTSService = {
 
     // 初始化 - 从 localStorage 加载配置
     init: function() {
+        if (!this._unlockBound) {
+            this._unlockBound = true;
+            const unlock = () => {
+                this.activateAudioContext().then(ok => {
+                    if (ok) ['touchend', 'click'].forEach(t => document.removeEventListener(t, unlock, true));
+                });
+            };
+            ['touchend', 'click'].forEach(t => document.addEventListener(t, unlock, true));
+        }
         this.loadConfig();
         this.loadUserConfig();
         console.log('[TTS] 服务已初始化', { provider: this.config.provider, enabled: this.config.enabled });
@@ -574,7 +587,9 @@ const TTSService = {
                 this.currentPlayKey = playKey || null;
                 this.isPaused = false;
 
-                const audio = new Audio(audioUrl);
+                const audio = this.sharedAudio || new Audio();
+                audio.volume = 1;
+                audio.src = audioUrl;
                 this.currentAudio = audio;
 
                 let settled = false;
