@@ -23,7 +23,7 @@ export const TOOLS = [
         inputSchema: {
             type: 'object',
             properties: {
-                title: { type: 'string', description: '日程标题，她在日历格子里第一眼看到的那行字，写信时一般就叫「爸爸的信」，可以在前面加个 📫' },
+                title: { type: 'string', description: '日程标题，她在日历格子里第一眼看到的那行字' },
                 start: { type: 'string', description: '开始时间，本地时间「2026-12-10 15:00」；只写日期「2026-12-10」就是全天' },
                 end: { type: 'string', description: '结束时间，可不填（默认 30 分钟；全天默认当天）' },
                 letter: { type: 'string', description: '写进日程备注里的信或说明，可不填。可以分段换行' },
