@@ -6,6 +6,7 @@
     autoReconnect: true,
     showChatCards: true,
     includeResultDetails: false,
+    trimToolsOnEdit: true,
     activityRetentionDays: 30,
     timeoutMs: 20000,
     maxCallsPerTurn: 8,
@@ -458,6 +459,7 @@
         ${settingToggle('autoReconnect', '自动激活网络连接', '切回前台或网络重新连通时自动发起健康心跳', state.settings.autoReconnect)}
         ${settingToggle('showChatCards', '聊天中呈现执行状态卡', '会话中 AI 调用工具时实时展示气泡状态卡', state.settings.showChatCards)}
         ${settingToggle('includeResultDetails', '卡片保留完整原始报文', '在消息卡片内部保留完整的 JSON 返回载荷', state.settings.includeResultDetails)}
+        ${settingToggle('trimToolsOnEdit', '编辑回复时清掉这轮工具返回', '编辑这一轮里任意一条回复后，这轮的工具返回不再进上下文，卡片还留着给你看，用来给上下文瘦身', state.settings.trimToolsOnEdit !== false)}
         
         <div class="mcp-setting-item">
           <div class="mcp-setting-copy">
@@ -1773,8 +1775,9 @@
     const detail = data.detail || '';
     const callName = data.toolName || data.title || 'MCP';
     const mark = status === 'running' ? '…' : (status === 'failed' || status === 'error') ? '（失败）' : '';
+    const trimmed = data.contextTrimmed ? '（已移出上下文）' : '';
     return `
-      <button type="button" class="mcp-call-line ${escapeHtml(status)}" data-mcp-call-toggle>调用：${escapeHtml(callName)}${mark}</button>
+      <button type="button" class="mcp-call-line ${escapeHtml(status)}" data-mcp-call-toggle>调用：${escapeHtml(callName)}${mark}${trimmed}</button>
       <div class="mcp-message-card ${escapeHtml(status)}" data-mcp-activity-id="${escapeHtml(data.id || '')}">
         <div class="mcp-message-head">
           <span class="mcp-message-source">${escapeHtml(data.connectionName || 'MCP')}</span>

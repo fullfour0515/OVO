@@ -428,6 +428,30 @@ function startMessageEdit(messageId) {
     textarea.focus();
 }
 
+function trimToolResultsOfTurn(chat, messageId) {
+    const settings = window.mcpManager?.getSettings?.() || {};
+    if (settings.trimToolsOnEdit === false) return [];
+    const history = chat.history || [];
+    const index = history.findIndex(m => m.id === messageId);
+    const edited = history[index];
+    if (!edited || edited.role !== 'assistant' || edited.type === 'mcp_activity') return [];
+    const isTurnBoundary = m => m && m.role === 'user' && m.type !== 'mcp_activity';
+    let start = index;
+    while (start > 0 && !isTurnBoundary(history[start - 1])) start--;
+    let end = index;
+    while (end < history.length - 1 && !isTurnBoundary(history[end + 1])) end++;
+    const changed = [];
+    for (let i = start; i <= end; i++) {
+        const message = history[i];
+        const card = message && message.type === 'mcp_activity' && message.mcpActivity;
+        if (!card || card.contextTrimmed || !['success', 'failed'].includes(card.status)) continue;
+        changed.push({ message, card });
+        message.mcpActivity = { ...card, contextTrimmed: true };
+    }
+    if (changed.length) showToast(`这轮的 ${changed.length} 次工具返回已移出上下文`, 'success', 1800);
+    return changed;
+}
+
 async function saveMessageEdit() {
     const newText = document.getElementById('message-edit-textarea').value.trim();
     if (!newText || !editingMessageId) {
@@ -669,8 +693,11 @@ async function saveMessageEdit() {
         }
     }
 
+    // 编辑了他的某条回复：这一轮里的工具返回不再进上下文（卡片保留），给上下文瘦身
+    const trimmedCards = trimToolResultsOfTurn(chat, editId);
     const saved = editType === 'group' ? await saveGroup(chat.id) : await saveCharacter(chat.id);
     if (saved === false) {
+        trimmedCards.forEach(({ message, card }) => { message.mcpActivity = card; });
         const index = chat.history.findIndex(message => message.id === editId);
         if (index !== -1) {
             const target = chat.history[index];

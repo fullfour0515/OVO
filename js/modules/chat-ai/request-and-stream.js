@@ -98,7 +98,8 @@ function getChatRequestHistory(chat, chatType = 'private') {
     historySlice.forEach((m, i) => { if (m && m.role === 'user' && m.type !== 'mcp_activity' && !m.excludeFromContext) lastRealUserIndex = i; });
     historySlice = historySlice.map((m, index) => {
         const card = m && m.type === 'mcp_activity' && m.mcpActivity;
-        if (!card || !['success', 'failed'].includes(card.status)) return m;
+        // 编辑回复时清掉的这轮工具返回，不再进上下文
+        if (!card || !['success', 'failed'].includes(card.status) || card.contextTrimmed) return m;
         // 更新前的旧卡片没有完整记录，用卡片上的摘要补一条，起码他知道自己调过
         const record = card.record || { toolName: card.toolName || card.title || '', connectionName: card.connectionName || '', args: '', ok: card.status === 'success', result: card.summary || '' };
         const { type: _type, excludeFromContext: _excluded, mcpActivity: _card, ...rest } = m;
