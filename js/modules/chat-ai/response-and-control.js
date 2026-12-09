@@ -983,6 +983,8 @@ async function handleRegenerate() {
 
 async function _doRegenerate(chat, lastUserMessageIndex) {
     const originalLength = chat.history.length;
+    // 旧回复存成一个版本，双击聊天区可翻回来
+    if (window.OvoRerollPager) window.OvoRerollPager.beforeRegenerate(chat, lastUserMessageIndex);
     chat.history.splice(lastUserMessageIndex + 1);
 
     if (chat.history.length === originalLength) {

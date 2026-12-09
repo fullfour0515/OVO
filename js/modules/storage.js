@@ -92,7 +92,7 @@ function estimateLegacyStorageValue(root) {
 async function analyzeLegacyChatStorage(collections, onProgress) {
     const fieldLabels = {
         content: '消息正文', parts: '消息附加内容', stickerData: '表情包数据',
-        _regenVersions: '重说旧版本', _imageVersions: '生图旧版本',
+        _regenVersions: '重说旧版本', _rolls: '重roll版本', _imageVersions: '生图旧版本',
         novelAiImageUrl: '生图图片', imageGenerationMeta: '生图原图与信息', other: '其他字段'
     };
     const fields = Object.fromEntries(Object.keys(fieldLabels).map(key => [key, 0]));
@@ -407,7 +407,7 @@ function setupStorageAnalysisScreen() {
         };
         addSection('占用来源', [
             ['消息正文', report.fields.content], ['消息附加内容', report.fields.parts],
-            ['表情包数据', report.fields.stickerData], ['重说旧版本', report.fields._regenVersions],
+            ['表情包数据', report.fields.stickerData], ['重说旧版本', report.fields._regenVersions], ['重roll版本', report.fields._rolls],
             ['生图旧版本', report.fields._imageVersions], ['生图图片与原图', report.fields.novelAiImageUrl + report.fields.imageGenerationMeta],
             ['其他字段', report.fields.other]
         ].filter(([, size]) => size > 0).sort((a, b) => b[1] - a[1]).map(([label, size]) => [label, formatBytes(size)]));
