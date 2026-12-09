@@ -780,6 +780,16 @@ function applyApiGenerationParams(body, settings, protocol) {
     return body;
 }
 
+// 协议解析：显式 apiProtocol 优先；未设时按服务商推。
+// 主 API 表单以前没有协议字段，Claude 主线路因此被默认成 OpenAI 方言
+// （请求发去 /v1/chat/completions）——这里让 claude 自动走 Anthropic 原生。
+function resolveApiProtocol(settings = {}) {
+    if (settings.apiProtocol) return settings.apiProtocol;
+    if (settings.provider === 'claude') return 'anthropic';
+    if (settings.provider === 'gemini') return 'gemini';
+    return 'openai_chat';
+}
+
 function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHeaders = {}, originalEndpoint = '', forceStream = false) {
     if (settings._roleBinding) {
         if (settings._bindingError) throw new Error(settings._bindingError);
@@ -802,7 +812,7 @@ function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHead
         originalEndpoint = getApiConfigEndpoint(settings, forceStream);
         originalHeaders = getApiConfigHeaders(settings);
     }
-    const protocol = settings.apiProtocol || (settings.provider === 'gemini' ? 'gemini' : 'openai_chat');
+    const protocol = resolveApiProtocol(settings);
     const provider = protocol === 'anthropic' ? 'anthropic' : protocol === 'gemini' ? 'gemini' : protocol === 'deepseek' ? 'deepseek' : (settings.provider || 'newapi');
     let body = JSON.parse(JSON.stringify(originalBody || {}));
     let endpoint = settings.chatEndpoint || originalEndpoint;
@@ -905,13 +915,16 @@ function extractAiProviderResponse(data, provider, delta = false) {
 function getApiConfigEndpoint(settings, stream = false) {
     if (settings.chatEndpoint) return settings.chatEndpoint;
     const url = String(settings.url || '').replace(/\/$/, '');
-    if (settings.apiProtocol === 'anthropic') return `${url}/v1/messages`;
-    if (settings.apiProtocol === 'gemini' || settings.provider === 'gemini') return `${url}/v1beta/models/${encodeURIComponent(settings.model || '')}:${stream ? 'streamGenerateContent' : 'generateContent'}?key=${encodeURIComponent(getRandomValue(settings.key || ''))}`;
+    const protocol = resolveApiProtocol(settings);
+    if (protocol === 'anthropic') return `${url}/v1/messages`;
+    if (protocol === 'gemini') return `${url}/v1beta/models/${encodeURIComponent(settings.model || '')}:${stream ? 'streamGenerateContent' : 'generateContent'}?key=${encodeURIComponent(getRandomValue(settings.key || ''))}`;
     return `${url}/v1/chat/completions`;
 }
 
 function getApiConfigHeaders(settings) {
-    if (settings.apiProtocol === 'gemini' || settings.provider === 'gemini') return { 'Content-Type': 'application/json' };
+    const protocol = resolveApiProtocol(settings);
+    if (protocol === 'gemini') return { 'Content-Type': 'application/json' };
+    if (protocol === 'anthropic') return { 'Content-Type': 'application/json', 'x-api-key': getRandomValue(settings.key || ''), 'anthropic-version': '2023-06-01' };
     return { 'Content-Type': 'application/json', Authorization: `Bearer ${getRandomValue(settings.key || '')}` };
 }
 

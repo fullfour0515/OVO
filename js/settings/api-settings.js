@@ -140,6 +140,8 @@ function setupApiSettingsApp() {
             gemini: 'https://generativelanguage.googleapis.com'
         };
     db.apiSettings && (n.value = db.apiSettings.provider || 'newapi', r.value = db.apiSettings.url || '', s.value = db.apiSettings.key || '', db.apiSettings.model && (a.innerHTML = `<option value="${db.apiSettings.model}">${db.apiSettings.model}</option>`));
+    const protocolSelect = document.getElementById('api-protocol');
+    if (protocolSelect) protocolSelect.value = db.apiSettings?.apiProtocol || '';
     if (db.apiSettings && typeof db.apiSettings.onlineRoleEnabled !== 'undefined') { document.getElementById('online-role-switch').checked = db.apiSettings.onlineRoleEnabled; } else { document.getElementById('online-role-switch').checked = true; }
     if (db.apiSettings && typeof db.apiSettings.timePerceptionEnabled !== 'undefined') { document.getElementById('time-perception-switch').checked = db.apiSettings.timePerceptionEnabled; }
     if (db.apiSettings && typeof db.apiSettings.streamEnabled !== 'undefined') { document.getElementById('stream-switch').checked = db.apiSettings.streamEnabled; } else { document.getElementById('stream-switch').checked = true; }
@@ -168,6 +170,10 @@ function setupApiSettingsApp() {
     n?.addEventListener('change', () => {
         if (r) r.value = c[n.value] || '';
         mainGenerationEditor?.setProtocol(apiProviderToGenerationProtocol(n.value));
+    });
+    protocolSelect?.addEventListener('change', () => {
+        const explicit = protocolSelect.value;
+        mainGenerationEditor?.setProtocol(explicit === 'anthropic' ? 'anthropic' : explicit === 'gemini' ? 'gemini' : explicit === 'openai_chat' ? 'openai_chat' : apiProviderToGenerationProtocol(n.value));
     });
 
     // 提取为全局函数以便复用
@@ -200,7 +206,9 @@ function setupApiSettingsApp() {
         }
 
         try {
-            const headers = provider === 'gemini' ? {} : { Authorization: `Bearer ${apiKey}` };
+            const formProtocol = document.getElementById('api-protocol')?.value || '';
+            const resolvedProtocol = formProtocol || (provider === 'claude' ? 'anthropic' : provider === 'gemini' ? 'gemini' : 'openai_chat');
+            const headers = provider === 'gemini' ? {} : resolvedProtocol === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${apiKey}` };
             const response = await fetch(endpoint, { method: 'GET', headers });
             
             if (!response.ok) {
@@ -266,6 +274,7 @@ function setupApiSettingsApp() {
         const generationParams = mainGenerationEditor?.get() || normalizeApiGenerationParams(null, false);
         db.apiSettings = {
             provider: n.value,
+            apiProtocol: protocolSelect ? protocolSelect.value : '',
             url: r.value,
             key: s.value,
             model: a.value,

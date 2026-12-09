@@ -52,6 +52,7 @@
     async function useAsMainLine(status) {
         const s = settings();
         const provider = document.getElementById('api-provider');
+        const protocolSelect = document.getElementById('api-protocol');
         const urlInput = document.getElementById('api-url');
         const keyInput = document.getElementById('api-key');
         const modelSelect = document.getElementById('api-model');
@@ -61,6 +62,7 @@
         const fillFields = () => {
             urlInput.value = oauthUrl;
             keyInput.value = s.token;
+            if (protocolSelect) protocolSelect.value = 'anthropic'; // 一键路径显式落 Anthropic 原生协议
             urlInput.dispatchEvent(new Event('input', { bubbles: true }));
             keyInput.dispatchEvent(new Event('input', { bubbles: true }));
         };
@@ -94,10 +96,10 @@
         // OVO 的保存是异步的：稍等后回读它存下来的设置核对，别假装成功
         await new Promise(resolve => setTimeout(resolve, 400));
         const saved = (typeof db !== 'undefined' ? db : null)?.apiSettings;
-        if (saved && (saved.url !== oauthUrl || saved.provider !== 'claude')) {
+        if (saved && (saved.url !== oauthUrl || saved.provider !== 'claude' || (protocolSelect && saved.apiProtocol !== 'anthropic'))) {
             throw new Error(`保存后核对没通过（存下的地址是 ${saved.url || '空'}），请再点一次`);
         }
-        return `已把默认主 API 切到 OAuth 线路并保存：服务商 Claude、地址指向 OAuth 服务、模型 ${modelSelect.value}（共拉到 ${modelIds.length} 个模型）`;
+        return `已把默认主 API 切到 OAuth 线路并保存：服务商 Claude、协议 Anthropic 原生、地址指向 OAuth 服务、模型 ${modelSelect.value}（共拉到 ${modelIds.length} 个模型）`;
     }
 
     function bind() {

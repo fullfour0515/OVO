@@ -122,6 +122,19 @@
                                 </div>
 
                                 <div class="kkt-item">
+                                    <div class="kkt-item-label">请求协议</div>
+                                    <div class="kkt-item-control">
+                                        <select id="api-protocol" name="apiProtocol">
+                                            <option value="">跟随服务商（默认）</option>
+                                            <option value="openai_chat">OpenAI 格式</option>
+                                            <option value="anthropic">Anthropic 原生</option>
+                                            <option value="gemini">Gemini 原生</option>
+                                        </select>
+                                        <span class="kkt-arrow">›</span>
+                                    </div>
+                                </div>
+
+                                <div class="kkt-item">
                                     <div class="kkt-item-label">API 地址</div>
                                     <div class="kkt-item-control">
                                         <input type="text" id="api-url" name="url" autocomplete="off" placeholder="https://...">

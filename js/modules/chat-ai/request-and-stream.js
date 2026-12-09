@@ -1006,7 +1006,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 // 工具回合不走流式：每轮的思考、token 记下来，最后拼回这一轮回复
                 const toolTokenRecords = [];
                 const toolReasoning = [];
-                const toolProtocol = apiConfig.apiProtocol || (provider === 'gemini' ? 'gemini' : 'openai_chat');
+                const toolProtocol = typeof resolveApiProtocol === 'function' ? resolveApiProtocol(apiConfig) : (apiConfig.apiProtocol || (provider === 'gemini' ? 'gemini' : 'openai_chat'));
                 const toolThinking = requestBody.__ovoThinking;
                 const toolBaseLength = initialMessages.length;
                 let lastToolDefinitions = [];
