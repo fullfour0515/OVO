@@ -1,7 +1,7 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
 // 每次他在私聊里回你，上下文都带上歌手、歌名、最近 4 句歌词、播放列表和你的歌单；
-// 他想换歌就在回复里写 [切歌：歌名]，列表里没有就去曲库搜，切歌后从显示里去掉，并在聊天里留一条灰色提示。
+// 他写 [切歌：歌名] 从列表/歌单里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
     'use strict';
     const KEY = 'ovoMusicTogether';
@@ -105,7 +105,7 @@
         const liked = take(d.liked || []);
         if (liked.length) out.push(`${me}点了喜欢的歌：${liked.map(label).join('；')}`);
 
-        out.push(`想换歌就在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]。上面列表里有的直接切；没有的会去曲库搜，搜到就放。这个标记不会显示给${me}。`);
+        out.push(`切歌：在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只从上面的播放列表和${me}的歌单里挑。\n搜歌：想放列表里没有的歌，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就接在当前这首后面放。\n这两个标记都不会显示给${me}。`);
         return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
     }
 
@@ -130,16 +130,17 @@
     // 从他的回复里接住 [切歌：…]，切歌后把标记从显示内容里去掉
     function handleCommands(text, character) {
         if (!text || typeof text !== 'string') return text;
-        const re = /\[切歌[：:]\s*([^\]\n]+?)\s*\]/g;
+        const re = /\[(切歌|搜歌)[：:]\s*([^\]\n]+?)\s*\]/g;
         const found = [...text.matchAll(re)];
         if (!found.length) return text;
         const cleaned = text.replace(re, '').replace(/\n{3,}/g, '\n\n').trim();
         if (!activeFor(character)) return cleaned;
-        const query = found[found.length - 1][1];
-        const t = pick(query);
+        const [, kind, query] = found[found.length - 1];
         const p = P();
         if (!p) return cleaned;
-        if (!t) { void searchAndPlay(query, character); return cleaned; }
+        if (kind === '搜歌') { void searchAndPlay(query, character); return cleaned; }
+        const t = pick(query);
+        if (!t) { window.showToast?.(`${charName(character)}想切「${query}」，列表和歌单里没有`); return cleaned; }
         playTrack(t);
         pushEvent(character, `${charName(character)}切到了：${label(t)}`);
         return cleaned;
