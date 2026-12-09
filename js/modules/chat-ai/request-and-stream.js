@@ -382,6 +382,29 @@ function collapseStickerPartsForAI(parts) {
     return result;
 }
 
+
+// MCP 工具回合是好几次非流式请求：把它们的 token 合成一条，挂到这一轮回复的小标签上
+function mergeToolTokenRecords(records) {
+    const list = (records || []).filter(Boolean);
+    if (!list.length) return null;
+    const first = list[0], last = list[list.length - 1];
+    const sum = key => {
+        const values = list.map(r => r.usage && r.usage[key]).filter(v => v != null);
+        return values.length ? values.reduce((n, v) => n + Number(v || 0), 0) : undefined;
+    };
+    const complete = list.every(r => r.usage && r.usage.input != null && r.usage.output != null);
+    const usage = complete ? { input: sum('input'), rawInput: sum('rawInput'), output: sum('output'), cached: sum('cached') || 0, cacheWrite: sum('cacheWrite') || 0, thinking: sum('thinking'), at: last.usage.at } : {};
+    return {
+        ...last,
+        at: first.at,
+        headersAt: first.headersAt,
+        firstOutputAt: first.firstOutputAt,
+        doneAt: last.doneAt,
+        estimatedInput: list.reduce((n, r) => n + (Number(r.estimatedInput) || 0), 0),
+        usage
+    };
+}
+
 async function getAiReply(chatId, chatType, isBackground = false, isSummary = false, isCharBlockedMonologue = false, isPhoneControlRevokeAttempt = false, replyOptions = {}) {
     if (isBackground && window.StorageSaveHealth?.canRunBackground() === false) return false;
     if (window.StatusStorage?.isChatLocked(chatType, chatId)) {
@@ -980,6 +1003,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     recordLatestTurnProtectionCheck(check);
                     if (!check.valid) throw new Error('最新轮次保护校验失败：MCP 请求未以本轮用户消息作为对话触发点');
                 }
+                // 工具回合不走流式：每轮的思考、token 记下来，最后拼回这一轮回复
+                const toolTokenRecords = [];
+                const toolReasoning = [];
                 const sendToolAwareRequest = async input => {
                     let toolRequestBody;
                     let toolEndpoint;
@@ -1020,17 +1046,22 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         body: JSON.stringify(toolRequestBody),
                         signal
                     }); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
-                    if (toolTokenRecord) toolTokenRecord.status = toolResponse.ok ? 'responded' : 'failed';
+                    if (toolTokenRecord) { toolTokenRecord.status = toolResponse.ok ? 'responded' : 'failed'; toolTokenRecord.headersAt = Date.now(); }
                     touchReplyProgress();
                     if (!toolResponse.ok) throw new Error(`MCP 工具回合 API 错误：${toolResponse.status} ${(await toolResponse.text()).slice(0, 300)}`);
                     const payload = await toolResponse.json();
                     if (toolTokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, payload, toolTokenRecord);
+                    if (toolTokenRecord) { toolTokenRecord.doneAt = Date.now(); toolTokenRecord.firstOutputAt = toolTokenRecord.doneAt; toolTokenRecords.push(toolTokenRecord); }
+                    try {
+                        const extractedTool = extractAiProviderResponse(payload, provider === 'gemini' ? 'gemini' : 'openai');
+                        if (extractedTool && extractedTool.reasoning && extractedTool.reasoning.trim()) toolReasoning.push(extractedTool.reasoning.trim());
+                    } catch (error) { console.warn('[MCP] reasoning extract failed', error); }
                     touchReplyProgress();
                     if (provider === 'gemini') {
                         const assistantMessage = payload.candidates?.[0]?.content || { role: 'model', parts: [] };
                         const parts = assistantMessage.parts || [];
                         return {
-                            text: parts.filter(part => part && part.text).map(part => part.text).join(''),
+                            text: parts.filter(part => part && part.text && !part.thought).map(part => part.text).join(''),
                             assistantMessage,
                             toolCalls: parts.filter(part => part && part.functionCall).map((part, index) => ({ id: `gemini_${Date.now()}_${index}`, name: part.functionCall.name, arguments: part.functionCall.args || {} }))
                         };
@@ -1042,7 +1073,13 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         toolCalls: (assistantMessage.tool_calls || []).map(call => ({ id: call.id, name: call.function && call.function.name, arguments: call.function && call.function.arguments }))
                     };
                 };
-                const mcpResponse = await window.McpChatOrchestrator.run({ chat, messages: initialMessages, signal, send: sendToolAwareRequest });
+                let mcpResponse = await window.McpChatOrchestrator.run({ chat, messages: initialMessages, signal, send: sendToolAwareRequest });
+                if (toolReasoning.length && mcpResponse && !/<(thinking|think)>/i.test(mcpResponse)) {
+                    const reasoning = toolReasoning.join('\n\n');
+                    chat._lastNativeReasoning = reasoning;
+                    mcpResponse = `<thinking>${reasoning}</thinking>\n${mcpResponse}`;
+                }
+                if (toolTokenRecords.length) activeTokenRecord = mergeToolTokenRecords(toolTokenRecords);
                 if (replyTask) window.ReplyResilience.checkpoint(replyTask, mcpResponse || '', '', { state: 'finalizing' });
                 await finalizeReply(mcpResponse || '');
                 return true;
