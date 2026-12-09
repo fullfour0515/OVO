@@ -245,8 +245,12 @@ function getOnlineOutputFormats(character, worldBooksBefore, worldBooksAfter) {
     }
  
     const userFaceLockEnabled = character.userImageFaceLock?.enabled;
-    if (_imgEnabled && (character.imageFaceLock?.enabled || userFaceLockEnabled) && window.OvoFaceLock) {
+    const kitNeedsMarker = !!window.OvoImagePromptKit?.needsSubjectMarker(character);
+    if (_imgEnabled && (character.imageFaceLock?.enabled || userFaceLockEnabled || kitNeedsMarker) && window.OvoFaceLock) {
         photoVideoFormat += '\n' + window.OvoFaceLock.subjectInstruction(true);
+    }
+    if (_imgEnabled && window.OvoImagePromptKit) {
+        photoVideoFormat += '\n' + window.OvoImagePromptKit.instruction(character);
     }
     let outputFormats = `
 a) 普通消息: [${character.realName}的消息：{消息内容}]

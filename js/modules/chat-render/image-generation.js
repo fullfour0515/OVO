@@ -10,10 +10,12 @@ function saveImageGenerationChat(chatId, chatType) {
 window._scheduleBackgroundNaiGen = function(msgId, chatId, chatType, pvContent) {
     const tagMatch = pvContent.match(/\{\{([\s\S]+?)\}\}/);
     const parsedPrompt = window.OvoFaceLock?.parsePrompt(tagMatch ? tagMatch[1] : pvContent, chatType === 'private');
-    const naiPrompt = parsedPrompt ? parsedPrompt.prompt : (tagMatch ? tagMatch[1].trim() : pvContent);
+    let naiPrompt = parsedPrompt ? parsedPrompt.prompt : (tagMatch ? tagMatch[1].trim() : pvContent);
     const taskChat = chatType === 'private' ? db.characters.find(c => c.id === chatId) : db.groups.find(g => g.id === chatId);
     const taskMessage = taskChat?.history?.find(message => message.id === msgId);
     const taskCharacter = window.OvoFaceLock?.messageCharacter(taskChat, chatType, taskMessage);
+    // 生图拼接：每张都加 + 他的描述（名字换成样子）+ 他出镜才加的长相
+    if (window.OvoImagePromptKit && taskCharacter) naiPrompt = window.OvoImagePromptKit.apply(taskCharacter, naiPrompt, parsedPrompt?.subject);
     const imageContext = window.OvoFaceLock?.capture(taskCharacter, parsedPrompt?.subject);
     if (imageContext && chatType === 'group') imageContext.settings._character = null;
     _naiAutoGenQueue.push(async () => {
