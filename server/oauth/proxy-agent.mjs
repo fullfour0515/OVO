@@ -7,7 +7,9 @@ import tls from 'node:tls';
 
 export class HttpProxyAgent extends https.Agent {
     constructor(proxyUrl) {
-        super({ keepAlive: true, maxSockets: 8 });
+        // 不开 keep-alive：复用被代理/官方闲置关闭的陈旧 socket 会踩 ECONNRESET
+        // （socket hang up），间歇使用时尤其明显。每次请求都走新连接。
+        super({ keepAlive: false, maxSockets: 8 });
         this.proxy = new URL(proxyUrl);
         if (this.proxy.protocol !== 'http:') throw new Error('PROXY_URL 只支持 http:// 代理地址');
     }

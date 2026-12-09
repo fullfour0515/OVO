@@ -10,3 +10,22 @@
 #ovo-oauth-card .ovo-oauth-actions .btn { flex: 1; min-width: 96px; }
 #ovo-oauth-card .ovo-oauth-status { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.6; color: var(--magic-muted, #888); }
 #ovo-oauth-card .ovo-oauth-status:empty { display: none; }
+#ovo-oauth-card .ovo-oauth-usage { padding: 10px 0 2px; }
+#ovo-oauth-card .ovo-oauth-usage-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+#ovo-oauth-card .ovo-oauth-usage-title { font-size: calc(13px * var(--app-font-scale, 1)); font-weight: 600; color: var(--magic-text, #222); }
+#ovo-oauth-card .ovo-oauth-usage-row { margin-bottom: 10px; }
+#ovo-oauth-card .ovo-oauth-usage-meta { display: flex; justify-content: space-between; font-size: calc(12px * var(--app-font-scale, 1)); color: var(--magic-muted, #888); margin-bottom: 4px; }
+#ovo-oauth-card .ovo-oauth-usage-pct { color: var(--magic-text, #222); }
+#ovo-oauth-card .ovo-oauth-bar { height: 6px; border-radius: 3px; background: var(--magic-line, #e5e5e5); overflow: hidden; }
+#ovo-oauth-card .ovo-oauth-bar-fill { height: 100%; width: 0; border-radius: 3px; background: var(--magic-accent, #5b8cff); transition: width .3s ease; }
+#ovo-oauth-card .ovo-oauth-bar-fill.is-warn { background: #e8930c; }
+#ovo-oauth-card .ovo-oauth-bar-fill.is-danger { background: #d93a2b; }
+#ovo-oauth-card .ovo-oauth-usage-reset { font-size: calc(11px * var(--app-font-scale, 1)); color: var(--magic-muted, #888); margin-top: 3px; }
+#ovo-oauth-card .ovo-oauth-usage-extra { white-space: pre-wrap; font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.6; color: var(--magic-muted, #888); }
+#ovo-oauth-card .ovo-oauth-usage-extra:empty { display: none; }
+#ovo-oauth-card .ovo-oauth-cache { padding: 8px 0 0; }
+#ovo-oauth-card .ovo-oauth-cache-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+#ovo-oauth-card .ovo-oauth-cache-toggle { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--app-font-scale, 1)); color: var(--magic-text, #222); cursor: pointer; }
+#ovo-oauth-card .ovo-oauth-cache-ttl { display: flex; gap: 6px; }
+#ovo-oauth-card .ovo-oauth-cache-ttl .btn.is-active { border-color: var(--magic-accent, #5b8cff); color: var(--magic-accent, #5b8cff); font-weight: 600; }
+#ovo-oauth-card .ovo-oauth-cache-desc { margin: 6px 0 0; font-size: calc(11px * var(--app-font-scale, 1)); line-height: 1.5; color: var(--magic-muted, #888); }

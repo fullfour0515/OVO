@@ -13,7 +13,9 @@ export const EXCHANGE_URL = 'https://api.anthropic.com/v1/oauth/token';
 export const REFRESH_URL = 'https://platform.claude.com/v1/oauth/token';
 export const BOOTSTRAP_URL = 'https://api.anthropic.com/api/claude_cli/bootstrap?entrypoint=cli&model=claude-opus-4-8';
 export const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile';
+export const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 export const MESSAGES_URL = 'https://api.anthropic.com/v1/messages?beta=true';
+export const COUNT_TOKENS_URL = 'https://api.anthropic.com/v1/messages/count_tokens';
 export const MODELS_URL = 'https://api.anthropic.com/v1/models';
 export const REDIRECT_URI = 'http://localhost:54545/callback';
 
@@ -260,13 +262,17 @@ function cacheClaudeRequest(system, tools, messages, cache) {
 
 // encodeClaudeOAuthRequest 的忠实移植：入参 body 会被原地改写（调用方传克隆），
 // headers 是普通对象（键大小写不敏感处理），返回最终要发送的 JSON 字符串。
-export function encodeClaudeOAuthRequest(body, credentials, headers, fallbackSessionId) {
+// cacheControl：默认 OAUTH_CACHE_CONTROL（开、1h）；{ type: 'ephemeral' } 为 5 分钟档；
+// 传 null 表示关闭提示缓存——不打任何 cache_control 断点，也不加 extended-cache-ttl beta。
+export function encodeClaudeOAuthRequest(body, credentials, headers, fallbackSessionId, cacheControl = OAUTH_CACHE_CONTROL, options = {}) {
     const messages = Array.isArray(body.messages) ? body.messages : [];
-    const cache = { ...OAUTH_CACHE_CONTROL };
+    const cache = cacheControl ? { ...cacheControl } : null;
     const originalSystem = body.system;
     const system = [
         { type: 'text', text: billingHeader(firstUserText(messages)) },
-        { type: 'text', text: SYSTEM_INSTRUCTION, cache_control: { ...cache } },
+        cache
+            ? { type: 'text', text: SYSTEM_INSTRUCTION, cache_control: { ...cache } }
+            : { type: 'text', text: SYSTEM_INSTRUCTION },
     ];
     if (typeof originalSystem === 'string' && originalSystem.trim().length) {
         system.push({ type: 'text', text: originalSystem });
@@ -323,16 +329,18 @@ export function encodeClaudeOAuthRequest(body, credentials, headers, fallbackSes
         if (credentials.accountId != null) value.account_uuid = credentials.accountId;
         metadata.user_id = JSON.stringify(value);
     }
-    body.metadata = metadata;
+    // count_tokens 官方不收 metadata（Extra inputs are not permitted）：调用方要求时不写这个字段
+    if (!options.omitMetadata) body.metadata = metadata;
+    else delete body.metadata;
     headerSet(headers, 'X-Claude-Code-Session-Id', sessionId);
     const betas = new Set([
         ...OAUTH_BETAS,
         ...(headerGet(headers, 'anthropic-beta')?.split(',').map(v => v.trim()).filter(Boolean) ?? []),
-        'extended-cache-ttl-2025-04-11',
     ]);
+    if (cache && cache.ttl === '1h') betas.add('extended-cache-ttl-2025-04-11');
     betas.delete('context-1m-2025-08-07');
     headerSet(headers, 'anthropic-beta', [...betas].join(','));
-    cacheClaudeRequest(system, tools, messages, cache);
+    if (cache) cacheClaudeRequest(system, tools, messages, cache);
     const order = ['model', 'system', 'messages', 'tools', 'metadata', 'max_tokens', 'thinking', 'context_management', 'output_config', 'stream'];
     const ordered = {};
     for (const key of order) if (key in body) ordered[key] = body[key];
@@ -398,6 +406,101 @@ export function credentialsFromTokenResponse(data, stored) {
         plan: stored?.plan ?? null,
         requiresLogin: false,
     };
+}
+
+// ---------- 用量解析（对齐 Kelivo 的 parseClaudeOAuthUsage） ----------
+// 口径：旧式顶层窗口（five_hour / seven_day，百分比字段名 utilization）优先；
+// 旧窗口缺失时回退到 limits 数组的现代条目（kind: session / weekly_all，字段名 percent）。
+// seven_day_opus / seven_day_sonnet、limits 里的 weekly_scoped 分模型周窗口、
+// 以及 extra usage（美元额度）也照 Kelivo 一并带出。
+function oauthMapValue(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+function oauthNumberValue(value) {
+    let result = NaN;
+    if (typeof value === 'number') result = value;
+    else if (typeof value === 'string' && value.trim() !== '') result = Number(value);
+    return Number.isFinite(result) ? result : null;
+}
+function oauthTimeValue(value) {
+    if (typeof value !== 'string' && typeof value !== 'number') return null;
+    const time = new Date(value).getTime();
+    return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+export function parseClaudeOAuthUsage(data) {
+    const root = oauthMapValue(data);
+    const limits = Array.isArray(root.limits) ? root.limits.filter(item => item && typeof item === 'object') : [];
+    const windows = [];
+    const ids = new Set();
+    const clampPercent = value => Math.min(100, Math.max(0, value));
+    function add(id, raw, { label = null, modern = false } = {}) {
+        const bucket = oauthMapValue(raw);
+        const percent = oauthNumberValue(bucket[modern ? 'percent' : 'utilization']);
+        if (percent == null || ids.has(id)) return null;
+        ids.add(id);
+        const entry = { id, label, utilization: clampPercent(percent), resetsAt: oauthTimeValue(bucket.resets_at) };
+        windows.push(entry);
+        return entry;
+    }
+    function shared(id, key, kind) {
+        const legacy = oauthMapValue(root[key]);
+        if (oauthNumberValue(legacy.utilization) != null || oauthTimeValue(legacy.resets_at) != null) {
+            return add(id, legacy);
+        }
+        for (const limit of limits) {
+            if (limit.kind === kind) return add(id, limit, { modern: true });
+        }
+        return null;
+    }
+    const fiveHour = shared('fiveHour', 'five_hour', 'session');
+    const sevenDay = shared('sevenDay', 'seven_day', 'weekly_all');
+    add('weekly-opus', root.seven_day_opus, { label: 'Opus' });
+    add('weekly-sonnet', root.seven_day_sonnet, { label: 'Sonnet' });
+    for (const entry of limits) {
+        const rawLabel = oauthMapValue(oauthMapValue(entry.scope).model).display_name;
+        const label = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel.trim() : null;
+        if (entry.kind !== 'weekly_scoped' || !label) continue;
+        const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        if (slug) add(`weekly-${slug}`, entry, { label, modern: true });
+    }
+    // extra usage（美元额度）：spend 新形状优先，否则 extra_usage 旧形状
+    function dollars(amountRaw, exponentRaw, currency, requireCurrency = false) {
+        const amount = typeof amountRaw === 'number' ? amountRaw : null;
+        const exponent = typeof exponentRaw === 'number' ? exponentRaw : null;
+        if (amount == null || !Number.isFinite(amount) || amount < 0 || amount > 9007199254740991 || amount !== Math.trunc(amount)
+            || exponent == null || !Number.isFinite(exponent) || exponent < 0 || exponent > 308 || exponent !== Math.trunc(exponent)
+            || (currency == null ? requireCurrency : (typeof currency !== 'string' || currency.toUpperCase() !== 'USD'))) return null;
+        return amount / 10 ** exponent;
+    }
+    const spend = root.spend ?? null;
+    const extra = oauthMapValue(spend ?? root.extra_usage);
+    let used = null;
+    let limit = null;
+    let valid = false;
+    if (spend != null) {
+        if (extra.enabled === true && 'limit' in extra) {
+            const usedMoney = oauthMapValue(extra.used);
+            const cap = oauthMapValue(extra.limit);
+            used = dollars(usedMoney.amount_minor, usedMoney.exponent, usedMoney.currency, true);
+            limit = dollars(cap.amount_minor, cap.exponent, cap.currency, true);
+            valid = used != null && (extra.limit == null || (limit != null && limit > 0));
+        }
+    } else if (extra.is_enabled === true && 'monthly_limit' in extra) {
+        const exponent = 'decimal_places' in extra ? extra.decimal_places : 2;
+        const requireCurrency = 'currency' in extra;
+        used = dollars(extra.used_credits, exponent, extra.currency, requireCurrency);
+        limit = dollars(extra.monthly_limit, exponent, extra.currency, requireCurrency);
+        valid = used != null && (extra.monthly_limit == null || (limit != null && limit > 0));
+    }
+    if (valid && (limit == null || Number.isFinite(used / limit)) && !ids.has('extra')) {
+        ids.add('extra');
+        windows.push({
+            id: 'extra', label: '额外用量', unit: 'usd', used, limit,
+            utilization: limit == null ? null : clampPercent(used / limit * 100), resetsAt: null,
+        });
+    }
+    return { fiveHour, sevenDay, windows };
 }
 
 export function oauthErrorValue(data) {

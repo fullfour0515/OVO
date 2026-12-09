@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto';
 import { xxhash64Hex } from './xxhash64.mjs';
 import {
     SYSTEM_INSTRUCTION, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
-    encodeClaudeOAuthRequest, parseAuthorizationCode,
+    encodeClaudeOAuthRequest, parseAuthorizationCode, parseClaudeOAuthUsage,
 } from './claude-oauth.mjs';
-import { createOAuthServer, CredentialStore } from './server.mjs';
+import { createOAuthServer, CredentialStore, SettingsStore, normalizeCacheSettings } from './server.mjs';
 
 // 1) XXHash64 已知向量（含 cch 用的种子）
 assert.equal(xxhash64Hex('', 0n), 'ef46db3751d8e999');
@@ -75,6 +75,73 @@ const zeroed = encoded.replace(`cch=${embedded};`, 'cch=00000;');
 assert.equal(xxhash64Hex(zeroed, 0x4d659218e32a3268n).slice(-5), embedded);
 console.log('✓ 请求编码与 cch 自洽');
 
+// 4b) 提示缓存三档：关 → 无任何 cache_control、无 extended-cache-ttl beta；
+//     5m → ephemeral 无 ttl；默认（不传参）与现状一致（1h）
+function encodeVariant(cacheControl) {
+    const variantBody = {
+        model: 'claude-opus-4-6',
+        messages: [{ role: 'user', content: 'cache variant probe message' }],
+        system: 'You are someone.',
+        tools: [{ name: 'get_weather', description: 'x', input_schema: { type: 'object' } }],
+    };
+    applyOutputLimits(variantBody);
+    const variantHeaders = claudeOAuthHeaders(credentials);
+    const args = [variantBody, credentials, variantHeaders, credentials.sessionId];
+    if (cacheControl !== undefined) args.push(cacheControl);
+    return { parsedBody: JSON.parse(encodeClaudeOAuthRequest(...args)), variantHeaders };
+}
+const offVariant = encodeVariant(null);
+assert.ok(!JSON.stringify(offVariant.parsedBody).includes('cache_control'));
+assert.ok(!offVariant.variantHeaders['anthropic-beta'].includes('extended-cache-ttl-2025-04-11'));
+const fiveMinVariant = encodeVariant({ type: 'ephemeral' });
+assert.deepEqual(fiveMinVariant.parsedBody.system[1].cache_control, { type: 'ephemeral' });
+assert.deepEqual(fiveMinVariant.parsedBody.tools[0].cache_control, { type: 'ephemeral' });
+assert.ok(!fiveMinVariant.variantHeaders['anthropic-beta'].includes('extended-cache-ttl-2025-04-11'));
+const defaultVariant = encodeVariant(undefined);
+assert.equal(defaultVariant.parsedBody.system[1].cache_control.ttl, '1h');
+assert.ok(defaultVariant.variantHeaders['anthropic-beta'].includes('extended-cache-ttl-2025-04-11'));
+console.log('✓ 提示缓存三档编码（关 / 5m / 默认 1h）');
+
+// 4c) 用量解析（fixture 按 Kelivo parseClaudeOAuthUsage 的字段口径推导）
+const legacyUsage = parseClaudeOAuthUsage({
+    five_hour: { utilization: 32, resets_at: '2026-12-09T11:00:00.000Z' },
+    seven_day: { utilization: 91, resets_at: '2026-12-16T08:00:00.000Z' },
+    seven_day_opus: { utilization: 12.5, resets_at: '2026-12-16T08:00:00.000Z' },
+    extra_usage: { is_enabled: true, monthly_limit: 2000, used_credits: 500, decimal_places: 2, currency: 'USD' },
+});
+assert.equal(legacyUsage.fiveHour.utilization, 32);
+assert.equal(legacyUsage.fiveHour.resetsAt, '2026-12-09T11:00:00.000Z');
+assert.equal(legacyUsage.sevenDay.utilization, 91);
+assert.equal(legacyUsage.windows.find(w => w.id === 'weekly-opus').utilization, 12.5);
+const extraWindow = legacyUsage.windows.find(w => w.id === 'extra');
+assert.equal(extraWindow.used, 5);
+assert.equal(extraWindow.limit, 20);
+assert.equal(extraWindow.utilization, 25);
+const modernUsage = parseClaudeOAuthUsage({
+    limits: [
+        { kind: 'session', percent: 10, resets_at: '2026-12-09T11:00:00.000Z' },
+        { kind: 'weekly_all', percent: 20, resets_at: '2026-12-16T08:00:00.000Z' },
+        { kind: 'weekly_scoped', percent: 55, resets_at: '2026-12-16T08:00:00.000Z', scope: { model: { display_name: 'Claude Opus 4.6' } } },
+    ],
+});
+assert.equal(modernUsage.fiveHour.utilization, 10);
+assert.equal(modernUsage.sevenDay.utilization, 20);
+assert.equal(modernUsage.windows.find(w => w.id === 'weekly-claude-opus-4-6').utilization, 55);
+const emptyUsage = parseClaudeOAuthUsage({});
+assert.equal(emptyUsage.fiveHour, null);
+assert.equal(emptyUsage.sevenDay, null);
+assert.deepEqual(emptyUsage.windows, []);
+const clampedUsage = parseClaudeOAuthUsage({ five_hour: { utilization: 130, resets_at: 'not-a-date' } });
+assert.equal(clampedUsage.fiveHour.utilization, 100);
+assert.equal(clampedUsage.fiveHour.resetsAt, null);
+console.log('✓ 用量解析（旧式窗口 / limits 回退 / scoped / extra / 钳制）');
+
+// 4d) 缓存设置归一化
+assert.deepEqual(normalizeCacheSettings(null), { promptCacheEnabled: true, promptCacheTtl: '1h' });
+assert.deepEqual(normalizeCacheSettings({ promptCacheEnabled: false, promptCacheTtl: '5m' }), { promptCacheEnabled: false, promptCacheTtl: '5m' });
+assert.deepEqual(normalizeCacheSettings({ promptCacheEnabled: 'yes', promptCacheTtl: '2h' }), { promptCacheEnabled: true, promptCacheTtl: '1h' });
+console.log('✓ 缓存设置归一化');
+
 // 5) 服务冒烟：未登录路径（不调 Anthropic）
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-oauth-test-'));
 const server = createOAuthServer({
@@ -82,6 +149,7 @@ const server = createOAuthServer({
     allowedOrigins: ['https://example.github.io'],
     proxyUrl: 'http://127.0.0.1:18799',
     store: new CredentialStore(path.join(dir, 'credentials.json')),
+    settingsStore: new SettingsStore(path.join(dir, 'settings.json')),
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -110,11 +178,35 @@ try {
     });
     assert.equal(res.status, 401);
     assert.ok((await res.text()).includes('尚未登录'));
+    res = await fetch(`${base}/v1/messages/count_tokens`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-4-6', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(res.status, 401);
+    assert.ok((await res.text()).includes('尚未登录'));
     res = await fetch(`${base}/oauth/start`, { method: 'POST', headers: { ...auth, Origin: 'https://evil.example' } });
     assert.equal(res.status, 403);
+    res = await fetch(`${base}/oauth/usage`, { headers: auth });
+    assert.equal(res.status, 401);
+    assert.ok((await res.json()).error.includes('尚未登录'));
+    res = await fetch(`${base}/oauth/cache-settings`, { headers: auth });
+    assert.deepEqual(await res.json(), { promptCacheEnabled: true, promptCacheTtl: '1h' });
+    res = await fetch(`${base}/oauth/cache-settings`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promptCacheEnabled: false, promptCacheTtl: '5m' }),
+    });
+    assert.deepEqual(await res.json(), { promptCacheEnabled: false, promptCacheTtl: '5m' });
+    res = await fetch(`${base}/oauth/cache-settings`, { headers: auth });
+    assert.deepEqual(await res.json(), { promptCacheEnabled: false, promptCacheTtl: '5m' });
+    assert.equal(fs.statSync(path.join(dir, 'settings.json')).mode & 0o777, 0o600);
+    res = await fetch(`${base}/oauth/cache-settings`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promptCacheEnabled: 'yes', promptCacheTtl: '2h' }),
+    });
+    assert.equal(res.status, 400);
     res = await fetch(`${base}/oauth/logout`, { method: 'POST', headers: auth });
     assert.deepEqual(await res.json(), { ok: true });
-    console.log('✓ 服务冒烟（start 参数 / 未登录 401 / CORS / logout）');
+    console.log('✓ 服务冒烟（start 参数 / 未登录 401 / CORS / logout / 用量未登录 / 缓存设置读写）');
 } finally {
     server.close();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -54,6 +54,33 @@
                                 <button type="button" class="btn btn-secondary" data-act="use" hidden>用作当前聊天线路</button>
                                 <button type="button" class="btn btn-secondary" data-act="logout" hidden>退出登录</button>
                             </div>
+                            <div class="ovo-oauth-usage" hidden>
+                                <div class="ovo-oauth-usage-head">
+                                    <span class="ovo-oauth-usage-title">用量</span>
+                                    <button type="button" class="btn btn-small btn-secondary" data-act="usage-refresh">刷新用量</button>
+                                </div>
+                                <div class="ovo-oauth-usage-row" data-usage="fiveHour">
+                                    <div class="ovo-oauth-usage-meta"><span>5 小时窗口</span><span class="ovo-oauth-usage-pct"></span></div>
+                                    <div class="ovo-oauth-bar"><div class="ovo-oauth-bar-fill"></div></div>
+                                    <div class="ovo-oauth-usage-reset"></div>
+                                </div>
+                                <div class="ovo-oauth-usage-row" data-usage="sevenDay">
+                                    <div class="ovo-oauth-usage-meta"><span>本周窗口</span><span class="ovo-oauth-usage-pct"></span></div>
+                                    <div class="ovo-oauth-bar"><div class="ovo-oauth-bar-fill"></div></div>
+                                    <div class="ovo-oauth-usage-reset"></div>
+                                </div>
+                                <div class="ovo-oauth-usage-extra"></div>
+                            </div>
+                            <div class="ovo-oauth-cache">
+                                <div class="ovo-oauth-cache-row">
+                                    <label class="ovo-oauth-cache-toggle">提示缓存<input type="checkbox" data-k="cache-enabled"></label>
+                                    <div class="ovo-oauth-cache-ttl" role="radiogroup" aria-label="缓存保留时长">
+                                        <button type="button" class="btn btn-small btn-secondary" data-ttl="5m">5 分钟</button>
+                                        <button type="button" class="btn btn-small btn-secondary" data-ttl="1h">1 小时</button>
+                                    </div>
+                                </div>
+                                <p class="ovo-oauth-cache-desc">给聊天请求的系统提示打缓存断点，重复上下文不用重复计费；设置存在服务器上，改完即生效</p>
+                            </div>
                             <pre class="ovo-oauth-status" aria-live="polite"></pre>
                         </section>
 

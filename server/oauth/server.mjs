@@ -10,11 +10,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import {
-    ACCOUNT_BETAS, AUTHORIZE_BASE, BOOTSTRAP_URL, CLIENT_ID, EXCHANGE_URL, LOGIN_SCOPE,
-    MESSAGES_URL, MODELS_URL, OAUTH_BETAS, PROFILE_URL, REDIRECT_URI, REFRESH_SCOPE, REFRESH_URL,
+    ACCOUNT_BETAS, AUTHORIZE_BASE, BOOTSTRAP_URL, CLIENT_ID, COUNT_TOKENS_URL, EXCHANGE_URL, LOGIN_SCOPE,
+    MESSAGES_URL, MODELS_URL, OAUTH_BETAS, OAUTH_CACHE_CONTROL, PROFILE_URL, REDIRECT_URI, REFRESH_SCOPE, REFRESH_URL,
+    USAGE_URL,
     adoptRequiredClaudeCodeVersion, applyOutputLimits, claudeOAuthHeaders,
     credentialsFromTokenResponse, decodeResponseToolNames, decodeToolName, encodeClaudeOAuthRequest,
-    isRevokedBearer, oauthErrorValue, oauthRandomString, parseAuthorizationCode, pkceChallenge, versionState,
+    isRevokedBearer, oauthErrorValue, oauthRandomString, parseAuthorizationCode, parseClaudeOAuthUsage, pkceChallenge, versionState,
 } from './claude-oauth.mjs';
 import { HttpProxyAgent } from './proxy-agent.mjs';
 
@@ -53,6 +54,42 @@ class CredentialStore {
     }
     clear() {
         try { fs.unlinkSync(this.file); } catch { /* 不存在就算了 */ }
+    }
+}
+
+// ---------- 提示缓存设置存储（同凭证的 0600 原子写；file 为 null 时只存内存，供测试） ----------
+
+export const DEFAULT_CACHE_SETTINGS = { promptCacheEnabled: true, promptCacheTtl: '1h' };
+
+export function normalizeCacheSettings(value) {
+    const source = value && typeof value === 'object' ? value : {};
+    return {
+        promptCacheEnabled: typeof source.promptCacheEnabled === 'boolean'
+            ? source.promptCacheEnabled : DEFAULT_CACHE_SETTINGS.promptCacheEnabled,
+        promptCacheTtl: source.promptCacheTtl === '5m' || source.promptCacheTtl === '1h'
+            ? source.promptCacheTtl : DEFAULT_CACHE_SETTINGS.promptCacheTtl,
+    };
+}
+
+export class SettingsStore {
+    constructor(file) {
+        this.file = file ?? null;
+        this.memory = null;
+    }
+    load() {
+        if (!this.file) return normalizeCacheSettings(this.memory);
+        try { return normalizeCacheSettings(JSON.parse(fs.readFileSync(this.file, 'utf8'))); }
+        catch { return { ...DEFAULT_CACHE_SETTINGS }; }
+    }
+    save(settings) {
+        const normalized = normalizeCacheSettings(settings);
+        if (!this.file) { this.memory = normalized; return normalized; }
+        fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+        const tmp = `${this.file}.tmp-${process.pid}`;
+        fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { mode: 0o600 });
+        fs.renameSync(tmp, this.file);
+        fs.chmodSync(this.file, 0o600);
+        return normalized;
     }
 }
 
@@ -120,6 +157,13 @@ export function createOAuthServer(config) {
     if (!Array.isArray(allowedOrigins) || !allowedOrigins.length) throw new Error('ALLOWED_ORIGINS 不能为空');
     if (!config.proxyUrl) throw new Error('PROXY_URL 不能为空：发往 Anthropic 的请求必须经住宅代理');
     const agent = new HttpProxyAgent(config.proxyUrl);
+    const settingsStore = config.settingsStore ?? new SettingsStore(null);
+    const getCacheSettings = () => settingsStore.load();
+    // 设置 → encode 用的 cache_control：关 → null（不打断点）；1h → 带 ttl；5m → 默认 ephemeral
+    function cacheControlFor(settings) {
+        if (!settings.promptCacheEnabled) return null;
+        return settings.promptCacheTtl === '1h' ? OAUTH_CACHE_CONTROL : { type: 'ephemeral' };
+    }
 
     function rawRequest(urlString, { method = 'GET', headers = {}, body = null, timeoutMs = 30000 } = {}) {
         return new Promise((resolve, reject) => {
@@ -326,7 +370,7 @@ export function createOAuthServer(config) {
 
     // ---------- 聊天代理 ----------
 
-    function buildAttempt(credentials, incomingHeaders, originalBody) {
+    function buildAttempt(credentials, incomingHeaders, originalBody, { countTokens = false } = {}) {
         const headers = claudeOAuthHeaders(credentials);
         // 对齐拦截器：先把原请求的 anthropic-beta 并进来（encode 里还会再并一次并加缓存 beta）
         const incomingBeta = incomingHeaders['anthropic-beta'];
@@ -337,8 +381,13 @@ export function createOAuthServer(config) {
         }
         if (incomingHeaders['x-claude-code-session-id']) headers['X-Claude-Code-Session-Id'] = incomingHeaders['x-claude-code-session-id'];
         const working = structuredClone(originalBody);
-        applyOutputLimits(working);
-        const payload = encodeClaudeOAuthRequest(working, credentials, headers, credentials.sessionId);
+        if (countTokens) {
+            // count_tokens 官方不收这些字段：整形前先去掉，保证 cch 对最终请求体自洽
+            for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences']) delete working[key];
+        } else {
+            applyOutputLimits(working);
+        }
+        const payload = encodeClaudeOAuthRequest(working, credentials, headers, credentials.sessionId, cacheControlFor(getCacheSettings()), { omitMetadata: countTokens });
         return { headers, payload };
     }
 
@@ -425,6 +474,29 @@ export function createOAuthServer(config) {
         }
     }
 
+    // 瞬时网络错误（ECONNRESET / socket hang up / 超时）：陈旧 keep-alive socket 被
+    // 对端关闭后复用就会踩中。已在代理层禁用 keep-alive（每次新连接）；GET 类请求
+    // （models / usage）再兜一层：瞬时错误隔 300ms 重试一次。聊天 POST 不用，避免重复发送。
+    const TRANSIENT_ERROR_CODES = new Set(['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN']);
+    function isTransientUpstreamError(error) {
+        if (!error) return false;
+        if (TRANSIENT_ERROR_CODES.has(error.code)) return true;
+        return /socket hang up|ECONNRESET|ETIMEDOUT|上游请求超时/i.test(String(error.message || ''));
+    }
+    async function wireRequestGetWithRetry(urlString, options) {
+        try {
+            return await wireRequest(urlString, options);
+        } catch (error) {
+            if (!isTransientUpstreamError(error)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 300));
+            return wireRequest(urlString, options);
+        }
+    }
+    async function fetchModelsPage(urlString, headers) {
+        return wireRequestGetWithRetry(urlString, { headers });
+    }
+
+    let modelsCache = null; // { token, at, rows }
     async function handleModels(res) {
         let credentials;
         try {
@@ -435,6 +507,10 @@ export function createOAuthServer(config) {
             }
             throw error;
         }
+        if (modelsCache && modelsCache.token === credentials.accessToken && Date.now() - modelsCache.at < 60 * 1000) {
+            const rows = modelsCache.rows;
+            return sendJson(res, 200, { data: rows, has_more: false, first_id: rows[0]?.id ?? null, last_id: rows[rows.length - 1]?.id ?? null });
+        }
         const rows = [];
         const seenCursors = new Set();
         let cursor = null;
@@ -442,13 +518,11 @@ export function createOAuthServer(config) {
             const url = new URL(MODELS_URL);
             url.searchParams.set('limit', '1000');
             if (cursor) url.searchParams.set('after_id', cursor);
-            const response = await wireRequest(url.toString(), {
-                headers: {
-                    Authorization: `Bearer ${credentials.accessToken}`,
-                    'anthropic-version': '2023-06-01',
-                    'anthropic-beta': ACCOUNT_BETAS.join(','),
-                    'anthropic-dangerous-direct-browser-access': 'true',
-                },
+            const response = await fetchModelsPage(url.toString(), {
+                Authorization: `Bearer ${credentials.accessToken}`,
+                'anthropic-version': '2023-06-01',
+                'anthropic-beta': ACCOUNT_BETAS.join(','),
+                'anthropic-dangerous-direct-browser-access': 'true',
             });
             if (!response.ok) return sendJson(res, response.status, parseJsonSafe(response.errorText) ?? { error: '上游模型列表请求失败' });
             if (!Array.isArray(response.data.data)) throw new HttpError(502, '模型列表响应不合法');
@@ -458,7 +532,91 @@ export function createOAuthServer(config) {
             if (!cursor || seenCursors.has(cursor)) throw new HttpError(502, '模型列表分页异常');
             seenCursors.add(cursor);
         }
+        modelsCache = { token: credentials.accessToken, at: Date.now(), rows };
         return sendJson(res, 200, { data: rows, has_more: false, first_id: rows[0]?.id ?? null, last_id: rows[rows.length - 1]?.id ?? null });
+    }
+
+    // ---------- Token 计数（OVO 的 token-stats 官方计数会把 messages 地址改写到这里） ----------
+    // 整形口径与 messages 一致（同一 buildAttempt，只去掉 count_tokens 不收的字段），
+    // 上游 JSON 原样返回；不耗额度。不做网络层盲重试，401/吊销时同 messages 刷新一次。
+
+    async function handleCountTokens(req, res, rawBody) {
+        let originalBody;
+        try { originalBody = JSON.parse(rawBody.toString('utf8')); } catch { throw new HttpError(400, '请求体不是合法 JSON'); }
+        if (!originalBody || typeof originalBody !== 'object') throw new HttpError(400, '请求体必须是 JSON 对象');
+        let credentials;
+        try {
+            credentials = await resolveCredentials();
+        } catch (error) {
+            if (error.loginRequired) {
+                return sendJson(res, 401, { type: 'error', error: { type: 'authentication_error', message: '尚未登录 Claude 官方账号（OAuth）：请先在 API 设置顶部的面板完成登录' } });
+            }
+            throw error;
+        }
+        let refreshed = false;
+        while (true) {
+            const { headers, payload } = buildAttempt(credentials, req.headers, originalBody, { countTokens: true });
+            const upstream = await rawRequest(COUNT_TOKENS_URL, { method: 'POST', headers, body: payload, timeoutMs: 120000 });
+            const { stream } = decompressStream(upstream);
+            const buffer = await collectStream(stream);
+            const status = upstream.statusCode;
+            const rejected = status === 401 || (status === 403 && isRevokedBearer(parseJsonSafe(buffer.toString('utf8')) ?? buffer.toString('utf8')));
+            if (!rejected || refreshed) {
+                res.writeHead(status, { ...forwardHeaders(upstream, { decoded: true }), 'content-length': buffer.length });
+                return res.end(buffer);
+            }
+            try {
+                credentials = await resolveCredentials({ force: true });
+            } catch (error) {
+                if (error.loginRequired) {
+                    return sendJson(res, 401, { type: 'error', error: { type: 'authentication_error', message: '登录已失效，请在面板里重新登录' } });
+                }
+                throw error;
+            }
+            refreshed = true;
+        }
+    }
+
+    // ---------- 用量查询（对齐 Kelivo 的 usage()：同款端点与请求头，最多重试 3 次） ----------
+
+    async function handleUsage(res) {
+        let credentials;
+        try {
+            credentials = await resolveCredentials();
+        } catch (error) {
+            if (error.loginRequired) return sendJson(res, 401, { error: '尚未登录 Claude 官方账号，无法查看用量' });
+            throw error;
+        }
+        const headers = {
+            Authorization: `Bearer ${credentials.accessToken}`,
+            Accept: 'application/json, text/plain, */*',
+            'Accept-Encoding': 'gzip',
+            'Content-Type': 'application/json',
+            'User-Agent': `claude-cli/${versionState.current} (external, cli)`,
+            'anthropic-beta': ACCOUNT_BETAS.join(','),
+        };
+        // Kelivo 口径：408 / 5xx（501 除外）可重试，429 永不重试；尊重 Retry-After。
+        // 每次尝试内部再兜一层瞬时网络错误重试（wireRequestGetWithRetry）。
+        let response = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            response = await wireRequestGetWithRetry(USAGE_URL, { headers });
+            if (response.ok) break;
+            const retryable = response.status === 408 || (response.status >= 500 && response.status !== 501);
+            if (!retryable || attempt === 2) {
+                throw new HttpError(502, `用量查询失败：${oauthErrorValue(response.data) || `HTTP ${response.status}`}`);
+            }
+            let delay = 500 * 2 ** attempt;
+            const retryAfter = Number(response.headers['retry-after']);
+            if (Number.isFinite(retryAfter) && retryAfter > 0) delay = Math.max(delay, retryAfter * 1000);
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+        const usage = parseClaudeOAuthUsage(response.data);
+        let plan = credentials.plan ?? null;
+        if (!plan) {
+            plan = await fetchPlan(credentials);
+            if (plan) { credentials = { ...credentials, plan }; store.save(credentials); }
+        }
+        return sendJson(res, 200, { loggedIn: true, plan, fetchedAt: new Date().toISOString(), ...usage });
     }
 
     // ---------- HTTP 层 ----------
@@ -493,6 +651,14 @@ export function createOAuthServer(config) {
     }
 
     const server = http.createServer(async (req, res) => {
+        // 请求日志（一行：方法 + 路径 + 状态码；不记 body、不记任何 header 值）
+        const logUrl = new URL(req.url, 'http://localhost');
+        let logDone = false;
+        res.on('close', () => {
+            if (logDone) return;
+            logDone = true;
+            console.log(`[ovo-oauth] ${req.method} ${logUrl.pathname} -> ${res.statusCode}`);
+        });
         try {
             const origin = req.headers.origin;
             if (origin && !allowedOrigins.includes(origin)) return sendJson(res, 403, { error: '未允许的网站来源' });
@@ -505,7 +671,7 @@ export function createOAuthServer(config) {
                 return res.end();
             }
             if (!tokenMatches(req)) return sendJson(res, 401, { error: 'Token 不对' });
-            const url = new URL(req.url, 'http://localhost');
+            const url = logUrl;
             const route = `${req.method} ${url.pathname}`;
             if (route === 'POST /oauth/start') {
                 return sendJson(res, 200, { url: buildAuthorizeUrl(), expiresInSeconds: PENDING_TTL_MS / 1000 });
@@ -527,6 +693,22 @@ export function createOAuthServer(config) {
                 pending = null;
                 store.clear();
                 return sendJson(res, 200, { ok: true });
+            }
+            if (route === 'GET /oauth/usage') {
+                return await handleUsage(res);
+            }
+            if (route === 'GET /oauth/cache-settings') {
+                return sendJson(res, 200, getCacheSettings());
+            }
+            if (route === 'POST /oauth/cache-settings') {
+                const body = parseJsonSafe((await readBody(req, 65536)).toString('utf8')) ?? {};
+                if (typeof body.promptCacheEnabled !== 'boolean' || !['5m', '1h'].includes(body.promptCacheTtl)) {
+                    throw new HttpError(400, '设置不合法：promptCacheEnabled 要是布尔值，promptCacheTtl 要是 5m 或 1h');
+                }
+                return sendJson(res, 200, settingsStore.save(body));
+            }
+            if (route === 'POST /messages/count_tokens' || route === 'POST /v1/messages/count_tokens') {
+                return await handleCountTokens(req, res, await readBody(req, 32 * 1024 * 1024));
             }
             if (route === 'POST /messages' || route === 'POST /v1/messages') {
                 return await handleMessages(req, res, await readBody(req, 32 * 1024 * 1024));
