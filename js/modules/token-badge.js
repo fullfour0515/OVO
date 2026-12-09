@@ -122,6 +122,16 @@
 
     function seconds(ms) { return ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`; }
 
+    // 上下文：这一轮最后一次请求的大小（Kelivo 显示的也是这个）；调工具时「输入」是几次请求加起来的
+    function contextSection(s) {
+        const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
+        const size = lastRound ? lastRound.input : s.input;
+        const rows = [];
+        if (s.contextTurns) rows.push(line('上下文轮数', `${s.contextTurns} 轮`));
+        if (size) rows.push(line('上下文大小', Number(size).toLocaleString(), '', lastRound ? '最后一次请求' : ''));
+        return rows.length ? `<div class="ovo-tk-section">${rows.join('')}</div>` : '';
+    }
+
     // 调工具的回复是好几次请求加起来的，逐次列出来，看清楚钱花在哪一次
     function rounds(s) {
         if (!Array.isArray(s.rounds) || s.rounds.length < 2) return '';
@@ -132,7 +142,7 @@
             const value = r.input == null ? '—' : `${short((r.input || 0) + (r.output || 0))}`;
             return line(`第 ${i + 1} 次`, value, '', parts.join(' · '));
         }).join('');
-        return `<div class="ovo-tk-section">${line('请求次数', `${s.rounds.length} 次`)}<div class="ovo-tk-note">调工具时每一次都要把整段对话重新发一遍</div>${rows}</div>`;
+        return `<div class="ovo-tk-section">${line('请求次数', `${s.rounds.length} 次`)}<div class="ovo-tk-note">调工具时每次都要带着整段对话再发一遍，上面的「输入」是这几次加起来的，按次计费</div>${rows}</div>`;
     }
 
     function open(message) {
@@ -160,7 +170,7 @@
             <div class="ovo-tk-head"><span>合计</span><b>${total.toLocaleString()} <small>tokens</small></b></div>
             ${s.model ? `<div class="ovo-tk-model">${String(s.model).replace(/[<>&]/g, '')}</div>` : ''}
             ${s.estimated ? '<div class="ovo-tk-note">接口这次没回传用量，下面是估算</div>' : ''}
-            ${s.contextTurns ? `<div class="ovo-tk-section">${line('上下文轮数', `${s.contextTurns} 轮`)}</div>` : ''}
+            ${contextSection(s)}
             <div class="ovo-tk-section">${line('输入', (s.input || 0).toLocaleString())}
             ${bar([{ cls: 'hit', value: cached }, { cls: 'write', value: write }, { cls: 'miss', value: fresh }])}
             ${line('缓存命中', cached.toLocaleString(), 'hit', `${hitRate}%`)}
