@@ -38,7 +38,10 @@
     function stamp(record, messages) {
         try {
             const list = (messages || []).filter(Boolean);
-            const target = [...list].reverse().find(m => m.role === 'assistant' && !m.isThinking);
+            // 标签挂在最后一条看得见的回复上：状态更新、头像指令这类不显示的消息跳过
+            const hidden = m => m.isStatusUpdate || m.hiddenFromDisplay || /^\s*\[(?:[^\]]*?更新状态为[：:]|avatar-action:|system:|system-display:|系统情景通知：)/.test(typeof m.content === 'string' ? m.content : '');
+            const replies = [...list].reverse().filter(m => m.role === 'assistant' && !m.isThinking);
+            const target = replies.find(m => !hidden(m)) || replies[0];
             if (!target || !record) return null;
             const usage = record.usage || {};
             const thinkingWeight = list.filter(m => m.isThinking).reduce((n, m) => n + weight(m.content), 0);

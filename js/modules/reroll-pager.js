@@ -51,8 +51,7 @@
         const at = Number.isInteger(anchor._rollIndex) ? anchor._rollIndex : rolls.length;
         const total = rolls.length + (at >= rolls.length && hasReply(live) ? 1 : 0);
         if (total < 2) return null;
-        const target = [...live].reverse().find(m => m && m.role === 'assistant' && !m.isThinking);
-        return { chat, index, end, anchor, live, rolls, at, total, current: Math.min(at, total - 1), target };
+        return { chat, index, end, anchor, live, rolls, at, total, current: Math.min(at, total - 1) };
     }
 
     function turns(chat = currentChat()) {
@@ -136,11 +135,20 @@
         return pager;
     }
 
-    function rowFor(area, messageId) {
-        const wrappers = [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(messageId)}"]`)];
-        const withTag = wrappers.find(w => w.querySelector('.ovo-token-tag'));
-        const wrapper = withTag || wrappers.pop();
-        return wrapper ? (wrapper.querySelector('.message-bubble-row') || wrapper) : null;
+    // 这一轮在屏幕上最后一个看得见的气泡。最后一条消息常常是不显示的（状态更新、头像指令之类），
+    // 所以从后往前找；有 token 标签的那个优先。
+    function rowFor(area, turn) {
+        const usable = wrapper => !wrapper.classList.contains('system-notification') && !wrapper.classList.contains('debug-thought-entry') && wrapper.querySelector('.message-bubble-row');
+        let fallback = null;
+        for (let i = turn.live.length - 1; i >= 0; i--) {
+            const message = turn.live[i];
+            if (!message?.id || message.role === 'user' || message.isThinking) continue;
+            const wrappers = [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(message.id)}"]`)].filter(usable);
+            const withTag = wrappers.find(w => w.querySelector('.ovo-token-tag'));
+            if (withTag) return withTag.querySelector('.message-bubble-row');
+            if (!fallback && wrappers.length) fallback = wrappers[wrappers.length - 1].querySelector('.message-bubble-row');
+        }
+        return fallback;
     }
 
     function decorate() {
@@ -149,8 +157,7 @@
         const keep = new Set();
         if (on) {
             for (const s of turns()) {
-                if (!s.target) continue;
-                const row = rowFor(area, s.target.id);
+                const row = rowFor(area, s);
                 if (!row) continue;
                 let pager = row.querySelector(':scope > .ovo-roll-pager');
                 if (!pager) pager = makePager(s.anchor.id);
