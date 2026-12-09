@@ -9,7 +9,7 @@ import {
     SYSTEM_INSTRUCTION, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
     encodeClaudeOAuthRequest, parseAuthorizationCode, parseClaudeOAuthUsage,
 } from './claude-oauth.mjs';
-import { createOAuthServer, CredentialStore, SettingsStore, normalizeCacheSettings } from './server.mjs';
+import { createOAuthServer, CredentialStore, SettingsStore, normalizeCacheSettings, openAiToAnthropicBody, anthropicToOpenAiResponse, openAiUsage, AnthropicSseToOpenAi } from './server.mjs';
 
 // 1) XXHash64 已知向量（含 cch 用的种子）
 assert.equal(xxhash64Hex('', 0n), 'ef46db3751d8e999');
@@ -142,6 +142,76 @@ assert.deepEqual(normalizeCacheSettings({ promptCacheEnabled: false, promptCache
 assert.deepEqual(normalizeCacheSettings({ promptCacheEnabled: 'yes', promptCacheTtl: '2h' }), { promptCacheEnabled: true, promptCacheTtl: '1h' });
 console.log('✓ 缓存设置归一化');
 
+// 4b) OpenAI 兼容层翻译：system 抽出 / tool_calls 与 tool 结果 / 图片 / cache_control / tools / 用量映射
+{
+    const translated = openAiToAnthropicBody({
+        model: 'claude-opus-4-6', max_tokens: 100, temperature: 0.5, stop: '停',
+        messages: [
+            { role: 'system', content: '你是小克' },
+            { role: 'user', content: [{ type: 'text', text: '看图', cache_control: { type: 'ephemeral' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }] },
+            { role: 'assistant', content: '我来查', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"北京"}' } }] },
+            { role: 'tool', tool_call_id: 'call_1', content: '晴' },
+            { role: 'user', content: '谢谢' },
+        ],
+        tools: [{ type: 'function', function: { name: 'get_weather', description: '查天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } } }],
+        tool_choice: { type: 'function', function: { name: 'get_weather' } },
+    });
+    assert.equal(translated.system, '你是小克');
+    assert.deepEqual(translated.stop_sequences, ['停']);
+    const userBlocks = translated.messages[0].content;
+    assert.equal(userBlocks[0].cache_control.type, 'ephemeral'); // part 上的缓存断点保留
+    assert.deepEqual(userBlocks[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'QUJD' } });
+    const assistantBlocks = translated.messages[1].content;
+    assert.deepEqual(assistantBlocks.find(b => b.type === 'tool_use'), { type: 'tool_use', id: 'call_1', name: 'get_weather', input: { city: '北京' } });
+    // tool 结果与后续 user 消息合并成一条 user（角色交替）
+    const lastUser = translated.messages[2];
+    assert.equal(lastUser.role, 'user');
+    assert.equal(lastUser.content[0].type, 'tool_result');
+    assert.equal(lastUser.content[0].tool_use_id, 'call_1');
+    assert.deepEqual(translated.tools, [{ name: 'get_weather', description: '查天气', input_schema: { type: 'object', properties: { city: { type: 'string' } } } }]);
+    assert.deepEqual(translated.tool_choice, { type: 'tool', name: 'get_weather' });
+
+    const usage = openAiUsage({ input_tokens: 100, cache_read_input_tokens: 40, cache_creation_input_tokens: 10, output_tokens: 25 });
+    assert.equal(usage.prompt_tokens, 150);
+    assert.equal(usage.prompt_tokens_details.cached_tokens, 40);
+    assert.equal(usage.completion_tokens, 25);
+    assert.equal(usage.total_tokens, 175);
+
+    const completion = anthropicToOpenAiResponse({
+        id: 'msg_x', model: 'claude-opus-4-6', stop_reason: 'tool_use',
+        content: [{ type: 'text', text: '好' }, { type: 'tool_use', id: 'toolu_1', name: '_get_weather', input: { city: '上海' } }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+    });
+    assert.equal(completion.object, 'chat.completion');
+    assert.equal(completion.choices[0].message.content, '好');
+    assert.equal(completion.choices[0].finish_reason, 'tool_calls');
+    assert.equal(completion.choices[0].message.tool_calls[0].function.name, 'get_weather'); // _ 前缀已解码
+    assert.equal(completion.choices[0].message.tool_calls[0].function.arguments, '{"city":"上海"}');
+
+    // 流式转换：Anthropic SSE → OpenAI chunk（含 usage 尾块与 [DONE]）
+    const converter = new AnthropicSseToOpenAi({ includeUsage: true });
+    const sseIn = [
+        'event: message_start', 'data: {"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-6","usage":{"input_tokens":10,"cache_read_input_tokens":4,"output_tokens":1}}}', '',
+        'event: content_block_delta', 'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}', '',
+        'event: message_delta', 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}', '',
+        'event: message_stop', 'data: {"type":"message_stop"}', '',
+    ].join('\n');
+    const chunksOut = [];
+    await new Promise((resolve, reject) => {
+        converter.on('data', c => chunksOut.push(c.toString()));
+        converter.on('end', resolve);
+        converter.on('error', reject);
+        converter.end(sseIn);
+    });
+    const sseOut = chunksOut.join('');
+    assert.ok(sseOut.includes('"delta":{"role":"assistant","content":""}'));
+    assert.ok(sseOut.includes('"delta":{"content":"你好"}'));
+    assert.ok(sseOut.includes('"finish_reason":"stop"'));
+    assert.ok(sseOut.includes('"cached_tokens":4'));
+    assert.ok(sseOut.trimEnd().endsWith('data: [DONE]'));
+    console.log('✓ OpenAI 兼容层（入参翻译 / usage 映射 / 响应与流式转换）');
+}
+
 // 5) 服务冒烟：未登录路径（不调 Anthropic）
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-oauth-test-'));
 const server = createOAuthServer({
@@ -184,6 +254,12 @@ try {
     });
     assert.equal(res.status, 401);
     assert.ok((await res.text()).includes('尚未登录'));
+    res = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-opus-4-6', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(res.status, 401);
+    assert.equal((await res.json()).error.type, 'authentication_error');
     res = await fetch(`${base}/oauth/start`, { method: 'POST', headers: { ...auth, Origin: 'https://evil.example' } });
     assert.equal(res.status, 403);
     res = await fetch(`${base}/oauth/usage`, { headers: auth });

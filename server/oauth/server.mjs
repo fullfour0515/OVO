@@ -8,6 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { timingSafeEqual } from 'node:crypto';
 import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
 import {
     ACCOUNT_BETAS, AUTHORIZE_BASE, BOOTSTRAP_URL, CLIENT_ID, COUNT_TOKENS_URL, EXCHANGE_URL, LOGIN_SCOPE,
@@ -148,6 +149,259 @@ class SseToolNameDecoder extends Transform {
             }
         } catch { /* 不是 JSON 的 data 行原样透传 */ }
         return line;
+    }
+}
+
+// ---------- OpenAI 兼容层 ----------
+// OVO 主 API 表单没有协议字段（apiProtocol 只存在于多节点路由的节点配置），
+// 主线路默认用 OpenAI 方言发 /v1/chat/completions。这里把 OpenAI 入参翻译成
+// Anthropic 后走与 /v1/messages 完全相同的整形与上游链，响应再翻译回 OpenAI 形状。
+
+function openAiCacheControl(part) {
+    return part && typeof part === 'object' && part.cache_control && typeof part.cache_control === 'object'
+        ? { cache_control: part.cache_control } : {};
+}
+
+function openAiContentToBlocks(content) {
+    if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : [];
+    if (!Array.isArray(content)) return [];
+    const blocks = [];
+    for (const part of content) {
+        if (!part || typeof part !== 'object') continue;
+        if (part.type === 'text' && typeof part.text === 'string') {
+            blocks.push({ type: 'text', text: part.text, ...openAiCacheControl(part) });
+        } else if (part.type === 'image_url' && part.image_url && typeof part.image_url.url === 'string') {
+            const url = part.image_url.url;
+            const dataMatch = /^data:([^;,]+);base64,(.+)$/s.exec(url);
+            if (dataMatch) blocks.push({ type: 'image', source: { type: 'base64', media_type: dataMatch[1], data: dataMatch[2] }, ...openAiCacheControl(part) });
+            else blocks.push({ type: 'image', source: { type: 'url', url }, ...openAiCacheControl(part) });
+        }
+        // input_audio / file 等 Anthropic 不收的 part 跳过
+    }
+    return blocks;
+}
+
+export function openAiToAnthropicBody(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) {
+        throw new HttpError(400, 'OpenAI 请求体缺少 messages 数组');
+    }
+    const out = { model: typeof body.model === 'string' && body.model ? body.model : 'claude-opus-4-6', messages: [] };
+    const maxTokens = typeof body.max_tokens === 'number' ? body.max_tokens
+        : typeof body.max_completion_tokens === 'number' ? body.max_completion_tokens : undefined;
+    if (maxTokens !== undefined) out.max_tokens = maxTokens;
+    if (typeof body.temperature === 'number') out.temperature = body.temperature;
+    if (typeof body.top_p === 'number') out.top_p = body.top_p;
+    if (body.stop != null) out.stop_sequences = (Array.isArray(body.stop) ? body.stop : [body.stop]).map(String);
+    if (body.stream === true) out.stream = true;
+    if (body.thinking && typeof body.thinking === 'object') out.thinking = body.thinking;
+
+    const systemBlocks = [];
+    const pushMessage = (role, blocks) => {
+        const content = blocks.length ? blocks : [{ type: 'text', text: '' }];
+        const last = out.messages[out.messages.length - 1];
+        if (last && last.role === role && Array.isArray(last.content)) last.content.push(...content);
+        else out.messages.push({ role, content });
+    };
+    for (const message of body.messages) {
+        if (!message || typeof message !== 'object') continue;
+        if (message.role === 'system' || message.role === 'developer') {
+            systemBlocks.push(...openAiContentToBlocks(message.content));
+        } else if (message.role === 'user') {
+            pushMessage('user', openAiContentToBlocks(message.content));
+        } else if (message.role === 'assistant') {
+            const blocks = openAiContentToBlocks(message.content);
+            for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
+                if (!call || call.type !== 'function' || !call.function) continue;
+                let input = {};
+                try { input = JSON.parse(call.function.arguments || '{}'); } catch { input = {}; }
+                blocks.push({
+                    type: 'tool_use',
+                    id: String(call.id || `toolu_${out.messages.length}`),
+                    name: String(call.function.name || ''),
+                    input: input && typeof input === 'object' ? input : {},
+                });
+            }
+            pushMessage('assistant', blocks);
+        } else if (message.role === 'tool' || message.role === 'function') {
+            const resultBlocks = openAiContentToBlocks(message.content);
+            pushMessage('user', [{
+                type: 'tool_result',
+                tool_use_id: String(message.tool_call_id || message.name || ''),
+                content: typeof message.content === 'string' ? message.content : (resultBlocks.length ? resultBlocks : ''),
+            }]);
+        }
+    }
+    if (systemBlocks.length) {
+        out.system = systemBlocks.every(b => b.type === 'text' && !b.cache_control)
+            ? systemBlocks.map(b => b.text).join('\n')
+            : systemBlocks;
+    }
+    if (Array.isArray(body.tools)) {
+        out.tools = body.tools
+            .filter(t => t && t.type === 'function' && t.function && typeof t.function.name === 'string')
+            .map(t => ({
+                name: t.function.name,
+                description: typeof t.function.description === 'string' ? t.function.description : '',
+                input_schema: t.function.parameters && typeof t.function.parameters === 'object' ? t.function.parameters : { type: 'object' },
+                ...(t.cache_control && typeof t.cache_control === 'object' ? { cache_control: t.cache_control } : {}),
+            }));
+    }
+    if (body.tool_choice != null) {
+        const tc = body.tool_choice;
+        if (tc === 'auto') out.tool_choice = { type: 'auto' };
+        else if (tc === 'none') out.tool_choice = { type: 'none' };
+        else if (tc === 'required') out.tool_choice = { type: 'any' };
+        else if (tc && typeof tc === 'object' && tc.function && typeof tc.function.name === 'string') out.tool_choice = { type: 'tool', name: tc.function.name };
+        else if (tc && typeof tc === 'object' && typeof tc.name === 'string') out.tool_choice = { type: 'tool', name: tc.name };
+    }
+    return out;
+}
+
+// Anthropic usage 里 input_tokens 不含缓存部分；OpenAI 的 prompt_tokens 含缓存总量，
+// cached_tokens 放缓存命中量（OVO 的 token-stats 靠 prompt_tokens_details.cached_tokens 判断缓存）
+export function openAiUsage(usage) {
+    const u = usage && typeof usage === 'object' ? usage : {};
+    const input = u.input_tokens ?? 0;
+    const cacheRead = u.cache_read_input_tokens ?? 0;
+    const cacheCreation = u.cache_creation_input_tokens ?? 0;
+    const output = u.output_tokens ?? 0;
+    const promptTokens = input + cacheRead + cacheCreation;
+    return {
+        prompt_tokens: promptTokens,
+        completion_tokens: output,
+        total_tokens: promptTokens + output,
+        prompt_tokens_details: { cached_tokens: cacheRead },
+        cache_creation_input_tokens: cacheCreation,
+    };
+}
+
+const OPENAI_FINISH_REASONS = { end_turn: 'stop', stop_sequence: 'stop', max_tokens: 'length', tool_use: 'tool_calls', pause_turn: 'stop', refusal: 'stop' };
+
+export function anthropicToOpenAiResponse(data) {
+    const content = Array.isArray(data?.content) ? data.content : [];
+    let text = '';
+    const toolCalls = [];
+    for (const block of content) {
+        if (!block || typeof block !== 'object') continue;
+        if (block.type === 'text' && typeof block.text === 'string') text += block.text;
+        else if (block.type === 'tool_use') {
+            toolCalls.push({
+                id: String(block.id || ''),
+                type: 'function',
+                function: { name: decodeToolName(String(block.name || '')), arguments: JSON.stringify(block.input ?? {}) },
+            });
+        }
+    }
+    const message = { role: 'assistant', content: text };
+    if (toolCalls.length) message.tool_calls = toolCalls;
+    return {
+        id: typeof data?.id === 'string' ? data.id : `chatcmpl-${Date.now()}`,
+        object: 'chat.completion',
+        created: Math.floor(Date.now() / 1000),
+        model: typeof data?.model === 'string' ? data.model : '',
+        choices: [{ index: 0, message, finish_reason: OPENAI_FINISH_REASONS[data?.stop_reason] || 'stop' }],
+        usage: openAiUsage(data?.usage),
+    };
+}
+
+// Anthropic SSE → OpenAI chunk SSE：文本增量直转，tool_use 转 tool_calls 增量，
+// thinking 转 reasoning_content；结束时带 finish_reason，include_usage 时补一条 usage chunk
+export class AnthropicSseToOpenAi extends Transform {
+    constructor({ includeUsage = false } = {}) {
+        super();
+        this.includeUsage = includeUsage;
+        this.buffer = '';
+        this.id = `chatcmpl-${Date.now()}`;
+        this.model = '';
+        this.created = Math.floor(Date.now() / 1000);
+        this.toolIndexByBlock = new Map();
+        this.nextToolIndex = 0;
+        this.finishReason = null;
+        this.usage = {};
+        this.sentRole = false;
+        this.finished = false;
+    }
+
+    chunk(delta, finishReason = null) {
+        const payload = { id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [{ index: 0, delta, finish_reason: finishReason }] };
+        return `data: ${JSON.stringify(payload)}\n\n`;
+    }
+
+    _transform(data, _encoding, callback) {
+        this.buffer += data.toString('utf8');
+        let out = '';
+        let idx;
+        while ((idx = this.buffer.indexOf('\n\n')) >= 0) {
+            const rawEvent = this.buffer.slice(0, idx);
+            this.buffer = this.buffer.slice(idx + 2);
+            out += this.handleEvent(rawEvent);
+        }
+        callback(null, out || undefined);
+    }
+
+    _flush(callback) {
+        let out = '';
+        if (this.buffer.trim()) out += this.handleEvent(this.buffer);
+        this.buffer = '';
+        out += this.finish();
+        callback(null, out || undefined);
+    }
+
+    handleEvent(rawEvent) {
+        const dataLine = rawEvent.split('\n').find(line => line.startsWith('data:'));
+        if (!dataLine) return '';
+        let event;
+        try { event = JSON.parse(dataLine.slice(5).trim()); } catch { return ''; }
+        if (!event || typeof event !== 'object') return '';
+        switch (event.type) {
+            case 'message_start': {
+                const msg = event.message || {};
+                if (typeof msg.id === 'string') this.id = msg.id;
+                if (typeof msg.model === 'string') this.model = msg.model;
+                if (msg.usage && typeof msg.usage === 'object') Object.assign(this.usage, msg.usage);
+                if (!this.sentRole) { this.sentRole = true; return this.chunk({ role: 'assistant', content: '' }); }
+                return '';
+            }
+            case 'content_block_start': {
+                const block = event.content_block || {};
+                if (block.type === 'tool_use') {
+                    const toolIndex = this.nextToolIndex++;
+                    this.toolIndexByBlock.set(event.index, toolIndex);
+                    return this.chunk({ tool_calls: [{ index: toolIndex, id: String(block.id || ''), type: 'function', function: { name: decodeToolName(String(block.name || '')), arguments: '' } }] });
+                }
+                return '';
+            }
+            case 'content_block_delta': {
+                const delta = event.delta || {};
+                if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) return this.chunk({ content: delta.text });
+                if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking) return this.chunk({ reasoning_content: delta.thinking });
+                if (delta.type === 'input_json_delta' && typeof delta.partial_json === 'string' && delta.partial_json) {
+                    const toolIndex = this.toolIndexByBlock.get(event.index) ?? 0;
+                    return this.chunk({ tool_calls: [{ index: toolIndex, function: { arguments: delta.partial_json } }] });
+                }
+                return '';
+            }
+            case 'message_delta': {
+                if (event.usage && typeof event.usage === 'object') Object.assign(this.usage, event.usage);
+                if (event.delta && typeof event.delta.stop_reason === 'string') this.finishReason = OPENAI_FINISH_REASONS[event.delta.stop_reason] || 'stop';
+                return '';
+            }
+            case 'message_stop':
+                return this.finish();
+            default:
+                return '';
+        }
+    }
+
+    finish() {
+        if (this.finished) return '';
+        this.finished = true;
+        let out = this.chunk({}, this.finishReason || 'stop');
+        if (this.includeUsage) {
+            const payload = { id: this.id, object: 'chat.completion.chunk', created: this.created, model: this.model, choices: [], usage: openAiUsage(this.usage) };
+            out += `data: ${JSON.stringify(payload)}\n\n`;
+        }
+        return `${out}data: [DONE]\n\n`;
     }
 }
 
@@ -382,12 +636,18 @@ export function createOAuthServer(config) {
         if (incomingHeaders['x-claude-code-session-id']) headers['X-Claude-Code-Session-Id'] = incomingHeaders['x-claude-code-session-id'];
         const working = structuredClone(originalBody);
         if (countTokens) {
-            // count_tokens 官方不收这些字段：整形前先去掉，保证 cch 对最终请求体自洽
-            for (const key of ['max_tokens', 'stream', 'temperature', 'top_p', 'top_k', 'stop_sequences']) delete working[key];
-        } else {
-            applyOutputLimits(working);
+            // count_tokens 上游只收 model/messages/system/tools/tool_choice/thinking，
+            // 其余字段（OVO 会带上 stream/temperature/metadata 等）一律白名单剥掉再整形，
+            // 保证 cch 对最终请求体自洽、不会触发 Extra inputs are not permitted
+            const allowed = {};
+            for (const key of ['model', 'messages', 'system', 'tools', 'tool_choice', 'thinking']) {
+                if (key in working) allowed[key] = working[key];
+            }
+            const payload = encodeClaudeOAuthRequest(allowed, credentials, headers, credentials.sessionId, cacheControlFor(getCacheSettings()), { omitMetadata: true });
+            return { headers, payload };
         }
-        const payload = encodeClaudeOAuthRequest(working, credentials, headers, credentials.sessionId, cacheControlFor(getCacheSettings()), { omitMetadata: countTokens });
+        applyOutputLimits(working);
+        const payload = encodeClaudeOAuthRequest(working, credentials, headers, credentials.sessionId, cacheControlFor(getCacheSettings()));
         return { headers, payload };
     }
 
@@ -534,6 +794,63 @@ export function createOAuthServer(config) {
         }
         modelsCache = { token: credentials.accessToken, at: Date.now(), rows };
         return sendJson(res, 200, { data: rows, has_more: false, first_id: rows[0]?.id ?? null, last_id: rows[rows.length - 1]?.id ?? null });
+    }
+
+    // ---------- OpenAI 兼容入口：翻译后走 buildAttempt 同一条整形/上游链 ----------
+    async function handleChatCompletions(req, res, rawBody) {
+        let openAiBody;
+        try { openAiBody = JSON.parse(rawBody.toString('utf8')); } catch { throw new HttpError(400, '请求体不是合法 JSON'); }
+        const anthropicBody = openAiToAnthropicBody(openAiBody);
+        const wantStream = anthropicBody.stream === true;
+        const includeUsage = openAiBody.stream_options?.include_usage === true;
+        let credentials;
+        try {
+            credentials = await resolveCredentials();
+        } catch (error) {
+            if (error.loginRequired) {
+                return sendJson(res, 401, { error: { message: '尚未登录 Claude 官方账号（OAuth）：请先在 API 设置顶部的面板完成登录', type: 'authentication_error', code: 'not_logged_in' } });
+            }
+            throw error;
+        }
+        let versionRetried = false;
+        let refreshed = false;
+        while (true) {
+            const { headers, payload } = buildAttempt(credentials, req.headers, anthropicBody);
+            const upstream = await rawRequest(MESSAGES_URL, { method: 'POST', headers, body: payload, timeoutMs: 0 });
+            const contentType = upstream.headers['content-type'] || '';
+            if (wantStream && upstream.statusCode === 200 && contentType.includes('text/event-stream')) {
+                res.writeHead(200, {
+                    'content-type': 'text/event-stream; charset=utf-8',
+                    'cache-control': 'no-cache',
+                    connection: 'keep-alive',
+                    'x-accel-buffering': 'no',
+                });
+                const { stream } = decompressStream(upstream);
+                return await pipeline(stream, new AnthropicSseToOpenAi({ includeUsage }), res);
+            }
+            const { stream } = decompressStream(upstream);
+            const buffer = await collectStream(stream);
+            const text = buffer.toString('utf8');
+            const parsed = parseJsonSafe(text);
+            const status = upstream.statusCode;
+            if (status === 400 && !versionRetried && adoptUpstreamVersion(text)) { versionRetried = true; continue; }
+            const rejected = status === 401 || (status === 403 && isRevokedBearer(parsed ?? text));
+            if (rejected && !refreshed) {
+                try {
+                    credentials = await resolveCredentials({ force: true });
+                } catch (error) {
+                    if (error.loginRequired) return sendJson(res, 401, { error: { message: '登录已失效，请在面板里重新登录', type: 'authentication_error', code: 'login_expired' } });
+                    throw error;
+                }
+                refreshed = true;
+                continue;
+            }
+            if (status === 200 && parsed && typeof parsed === 'object') {
+                return sendJson(res, 200, anthropicToOpenAiResponse(parsed));
+            }
+            const message = parsed?.error?.message || parsed?.message || text.slice(0, 300) || '上游请求失败';
+            return sendJson(res, status, { error: { message, type: parsed?.error?.type || 'upstream_error', code: status } });
+        }
     }
 
     // ---------- Token 计数（OVO 的 token-stats 官方计数会把 messages 地址改写到这里） ----------
@@ -706,6 +1023,9 @@ export function createOAuthServer(config) {
                     throw new HttpError(400, '设置不合法：promptCacheEnabled 要是布尔值，promptCacheTtl 要是 5m 或 1h');
                 }
                 return sendJson(res, 200, settingsStore.save(body));
+            }
+            if (route === 'POST /chat/completions' || route === 'POST /v1/chat/completions') {
+                return await handleChatCompletions(req, res, await readBody(req, 32 * 1024 * 1024));
             }
             if (route === 'POST /messages/count_tokens' || route === 'POST /v1/messages/count_tokens') {
                 return await handleCountTokens(req, res, await readBody(req, 32 * 1024 * 1024));
