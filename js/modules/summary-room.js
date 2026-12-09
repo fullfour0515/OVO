@@ -214,7 +214,7 @@
         const busy = generating && generating.chatId === chat.id;
         const version = r.versions[r.index];
         const title = screen.querySelector('.title');
-        if (title) title.textContent = `总结间 · ${chat.remarkName || chat.realName || chat.name || ''}`;
+        if (title) title.textContent = '总结间';
 
         const setup = `
             <details class="sr-card sr-setup" ${r.versions.length ? '' : 'open'}>
@@ -382,8 +382,8 @@
         button.className = 'action-btn';
         button.id = 'summary-room-open-btn';
         button.title = '总结间';
-        button.style.cssText = 'font-size:13px; width:auto; padding:0 6px;';
-        button.textContent = '总结间';
+        button.setAttribute('aria-label', '总结间');
+        button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
         button.addEventListener('click', open);
         group.insertBefore(button, group.firstChild);
     }

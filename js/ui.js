@@ -48,7 +48,7 @@ const switchScreen = (targetId) => {
         }
     }
     
-    screens.forEach(screen => screen.classList.remove('active'));
+    document.querySelectorAll('.screen').forEach(screen => screen.classList.remove('active'));
     const targetScreen = document.getElementById(targetId);
     if (targetScreen) targetScreen.classList.add('active');
     if (window.ReplyResilience) window.ReplyResilience.scheduleSessionSave();
