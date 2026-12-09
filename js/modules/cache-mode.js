@@ -158,13 +158,16 @@
         item.className = 'kkt-item';
         item.innerHTML =
             '<div class="kkt-item-label" style="display:block; min-width:0;">缓存友好模式' +
-            '<p class="kkt-item-hint">时间和天气跟着每条消息走，系统提示词不再每轮变化，提示词缓存才能命中</p></div>' +
+            '<p class="kkt-item-hint">时间和天气跟着每条消息走，系统提示词不再每轮变化，提示词缓存才能命中</p>' +
+            '<p class="kkt-item-hint" id="ovo-cache-diag"></p></div>' +
             '<div class="kkt-item-control"><label class="kkt-switch">' +
             `<input type="checkbox" id="${SWITCH_ID}"><span class="kkt-slider"></span>` +
             '</label></div>';
         row.parentNode.insertBefore(item, row.nextSibling);
         const input = item.querySelector('input');
         input.checked = enabled();
+        const diag = item.querySelector('#ovo-cache-diag');
+        if (diag) diag.textContent = localStorage.getItem('ovo_cache_diag') || '';
         input.addEventListener('change', () => {
             setEnabled(input.checked);
             if (typeof showToast === 'function') showToast(input.checked ? '已开启缓存友好模式' : '已关闭缓存友好模式');
@@ -213,5 +216,113 @@
         return body;
     }
 
-    window.OvoCacheMode = { enabled, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, applyAnthropicBreakpoints };
+    function historyIndexOf(messages) {
+        let index = -1;
+        (Array.isArray(messages) ? messages : []).forEach((message, i) => { if (isHistory(message)) index = i; });
+        return index;
+    }
+
+    function markPart(message) {
+        const marker = { type: 'ephemeral' };
+        if (!message) return message;
+        if (typeof message.content === 'string') {
+            if (!message.content) return message;
+            return { ...message, content: [{ type: 'text', text: message.content, cache_control: marker }] };
+        }
+        if (!Array.isArray(message.content) || !message.content.length) return message;
+        const content = message.content.slice();
+        const last = content[content.length - 1];
+        if (!last || typeof last !== 'object') return message;
+        content[content.length - 1] = { ...last, cache_control: marker };
+        return { ...message, content };
+    }
+
+    // OpenAI-format relays in front of Claude accept the same marker on content parts. Only Claude
+    // models get it, since other providers may reject unknown fields.
+    // When the latest-turn protection moves injected messages in front of the current turn, the
+    // last history message sits after text that changes every turn, so the history run before the
+    // first injected message gets its own breakpoint too.
+    function applyOpenAiBreakpoints(messages, historyIndexes, model) {
+        if (!enabled() || !/claude|anthropic|opus|sonnet|haiku/i.test(String(model || ''))) return messages;
+        if (!Array.isArray(messages) || JSON.stringify(messages).includes('"cache_control"')) return messages;
+        const list = messages.slice();
+        if (list[0] && list[0].role === 'system') list[0] = markPart(list[0]);
+        [...new Set(historyIndexes || [])].filter(i => i > 0 && list[i]).slice(-2).forEach(i => { list[i] = markPart(list[i]); });
+        return list;
+    }
+
+    function historyBreakpoints(messages) {
+        const list = Array.isArray(messages) ? messages : [];
+        const last = historyIndexOf(list);
+        if (last < 0) return [];
+        const first = list.findIndex(isHistory);
+        let runEnd = first;
+        while (runEnd + 1 <= last && isHistory(list[runEnd + 1])) runEnd++;
+        return runEnd < last ? [runEnd, last] : [last];
+    }
+
+    // ---------- 诊断：这次请求和上一次从哪里开始不一样 ----------
+
+    const DIAG_KEY = 'ovo_cache_diag';
+    const lastRequests = {};
+
+    function segmentsOf(body) {
+        const strip = (key, value) => key === 'cache_control' ? undefined : value;
+        // "x" and [{type:'text', text:'x'}] reach Claude as the same tokens, so they compare equal.
+        const text = content => {
+            if (typeof content === 'string') return content;
+            if (Array.isArray(content) && content.every(part => part && part.type === 'text')) return content.map(part => part.text).join('\n');
+            return JSON.stringify(content || '', strip);
+        };
+        const segments = [];
+        if (body.tools) segments.push({ label: '工具列表', text: JSON.stringify(body.tools, strip), marked: false });
+        if (body.system) segments.push({ label: '系统提示词', text: text(body.system), marked: JSON.stringify(body.system).includes('"cache_control"') });
+        const instruction = body.systemInstruction || body.system_instruction;
+        if (instruction) segments.push({ label: '系统提示词', text: text(instruction), marked: false });
+        (body.messages || body.contents || []).forEach((message, i) => {
+            const role = message.role === 'system' ? '系统提示词' : message.role === 'assistant' || message.role === 'model' ? '他的消息' : '你的消息';
+            segments.push({ label: `第 ${i + 1} 条（${role}）`, text: `${message.role}:${text(message.content ?? message.parts)}`, marked: JSON.stringify(message).includes('"cache_control"') });
+        });
+        return segments;
+    }
+
+    function snippet(text, at) {
+        return String(text || '').slice(Math.max(0, at - 20), at + 30).replace(/\s+/g, ' ');
+    }
+
+    function recordRequest(chatId, body) {
+        if (!enabled() || !chatId || !body) return '';
+        let report = '';
+        try {
+            const current = segmentsOf(body);
+            const previous = lastRequests[chatId];
+            lastRequests[chatId] = current;
+            if (!previous) return '';
+            const markedEnd = previous.reduce((end, segment, i) => segment.marked ? i : end, -1);
+            const limit = markedEnd >= 0 ? markedEnd : previous.length - 1;
+            let index = 0;
+            while (index <= limit && current[index] && current[index].text === previous[index].text) index++;
+            const reached = previous.reduce((end, segment, i) => segment.marked && i < index ? i : end, -1);
+            if (index > limit) {
+                report = `上一轮的前缀完整保留（${limit + 1} 段），这一轮应该能命中缓存。`;
+            } else if (reached >= 0 && markedEnd >= 0 && current[index]?.text !== previous[index]?.text && reached < markedEnd && index > reached) {
+                report = `到「${previous[reached].label}」为止能读缓存，后面从「${previous[index].label}」开始重新算。`;
+            } else {
+                const before = previous[index];
+                const after = current[index];
+                let at = 0;
+                if (after) while (at < before.text.length && before.text[at] === after.text[at]) at++;
+                report = `缓存从「${before.label}」断开：上次「${snippet(before.text, at)}」，这次「${after ? snippet(after.text, at) : '（没了）'}」`;
+            }
+            localStorage.setItem(DIAG_KEY, report);
+            const line = document.getElementById('ovo-cache-diag');
+            if (line) line.textContent = report;
+            console.log('[OvoCacheMode]', report);
+        } catch (error) {
+            console.warn('[OvoCacheMode] diagnostics failed', error);
+        }
+        return report;
+    }
+
+    window.OvoCacheMode = { enabled, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
 })();

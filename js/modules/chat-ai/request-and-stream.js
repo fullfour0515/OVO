@@ -1058,6 +1058,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             recordLatestTurnProtectionCheck(check);
             if (!check.valid) throw new Error('最新轮次保护校验失败：最终请求未以本轮用户消息作为对话触发点');
         }
+        if (!isBackground && !isSummary && window.OvoCacheMode) window.OvoCacheMode.recordRequest(chat.id, requestBody);
         const sendPrepared = async (targetEndpoint, targetHeaders, targetBody, tokenSettings = apiConfig) => {
             const tokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, targetBody, tokenSettings, {
                 history: historySlice, systemPrompt, scope: isBackground ? 'background' : isSummary ? 'summary' : 'chat', memberId: replyOptions.member?.id || '', roundId: replyTask?.id || ''

@@ -811,8 +811,7 @@ function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHead
     const messages = applyConfiguredImageMode(Array.isArray(body.messages) ? body.messages : [], settings.imageMode || '');
     if (protocol === 'anthropic') {
         const cacheMode = window.OvoCacheMode;
-        let historyIndex = -1;
-        if (cacheMode && Array.isArray(originalBody.messages)) originalBody.messages.forEach((message, index) => { if (cacheMode.isHistory(message)) historyIndex = index; });
+        const historyIndex = cacheMode ? cacheMode.historyIndexOf(originalBody.messages) : -1;
         const converted = toAnthropicMessages(messages, historyIndex);
         body = { model: body.model || settings.model, max_tokens: body.max_tokens || body.maxTokens || 4096, messages: converted.messages, ...(converted.system ? { system: converted.system } : {}), ...(originalBody.temperature !== undefined ? { temperature: originalBody.temperature } : {}), stream: forceStream || settings.streamEnabled, ...(settings.customBody || {}) };
         endpoint = endpoint && /\/messages(?:\?|$)/.test(endpoint) ? endpoint : `${settings.url.replace(/\/$/, '')}/v1/messages`;
@@ -846,7 +845,9 @@ function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHead
         if (!endpoint || !/:generateContent|:streamGenerateContent/.test(endpoint)) endpoint = `${settings.url.replace(/\/$/, '')}/v1beta/models/${encodeURIComponent(settings.model)}:${method}?key=${encodeURIComponent(getRandomValue(settings.key || ''))}`;
         else endpoint = endpoint.replace(/:(?:streamGenerateContent|generateContent)/, `:${method}`);
     } else {
-        body.messages = normalizeMessagesForProvider(messages, settings.provider);
+        const cacheMode = window.OvoCacheMode;
+        const marked = cacheMode ? cacheMode.applyOpenAiBreakpoints(messages, cacheMode.historyBreakpoints(originalBody.messages), body.model || settings.model) : messages;
+        body.messages = normalizeMessagesForProvider(marked, settings.provider);
         body = { ...body, ...(settings.customBody || {}) };
     }
     if (settings.chatEndpoint) endpoint = settings.chatEndpoint.replace(/\{model\}/g, encodeURIComponent(settings.model || '')).replace(/\{key\}/g, encodeURIComponent(getRandomValue(settings.key || '')));
