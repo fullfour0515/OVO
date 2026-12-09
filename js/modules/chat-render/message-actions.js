@@ -92,6 +92,10 @@ function addMessageBubble(message, targetChatId, targetChatType) {
     const isLowDisturbancePoke = message.type === 'profile_update' || message.type === 'poke' && (
         message.targetId !== 'user_me' || !senderChat || senderChat.pokeNotificationMode !== 'normal'
     );
+    // 思考块单独成一条消息（主动消息、后台回复都会先来这一条），不算未读、不弹通知，预览里也去掉思考。
+    const isThinkingOnly = typeof message.content === 'string' && /^\s*<(thinking|think)>/i.test(message.content)
+        && !message.content.replace(/<(thinking|think)>[\s\S]*?<\/\1>/gi, '').replace(/^\s*<(thinking|think)>[\s\S]*$/i, '').trim();
+    const stripThinking = text => String(text || '').replace(/<(thinking|think)>[\s\S]*?<\/\1>/gi, '').trim();
 
     // 特殊业务动作必须先于界面可见性分支处理，避免后台消息只出现文本、没有同步状态。
     if (!interactiveOriginal && targetChatType === 'private' && senderChat && window.WalletSystem && typeof window.WalletSystem.processFamilyCardActionMessage === 'function') {
@@ -103,7 +107,7 @@ function addMessageBubble(message, targetChatId, targetChatType) {
     let notifTitle, notifBody, notifIcon;
     const mr = db.magicRoom || {};
     
-    if (senderChat && message.senderId !== 'user_me' && message.role !== 'user') {
+    if (senderChat && message.senderId !== 'user_me' && message.role !== 'user' && !isThinkingOnly) {
         let senderName, senderAvatar;
         if (targetChatType === 'private') {
             senderName = senderChat.remarkName;
@@ -119,7 +123,7 @@ function addMessageBubble(message, targetChatId, targetChatType) {
             }
         }
 
-        let previewText = message.content;
+        let previewText = stripThinking(message.content);
         const textMatch = previewText.match(/\[.*?的消息[：:]([\s\S]+?)\]/);
         if (textMatch) {
             previewText = textMatch[1];
@@ -155,7 +159,7 @@ function addMessageBubble(message, targetChatId, targetChatType) {
     }
     
     if (!isViewingTargetChat) {
-        if (senderChat && message.role !== 'user' && message.senderId !== 'user_me') {
+        if (senderChat && message.role !== 'user' && message.senderId !== 'user_me' && !isThinkingOnly) {
             let invisibleRegex;
             if (senderChat.showStatusUpdateMsg) {
                 // 在末尾添加 |<thinking>[\s\S]*?<\/thinking>
@@ -187,7 +191,7 @@ function addMessageBubble(message, targetChatId, targetChatType) {
                 }
             }
 
-            let previewText = message.content;
+            let previewText = stripThinking(message.content);
 
             const textMatch = previewText.match(/\[.*?的消息[：:]([\s\S]+?)\]/);
             if (textMatch) {
