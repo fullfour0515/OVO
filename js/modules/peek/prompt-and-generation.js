@@ -492,10 +492,16 @@ async function generateAndRenderPeekContent(appType, options = {}) {
 
         const format = getPeekResponseFormat(char);
         const systemPrompt = generatePeekContentPrompt(char, appType, mainChatContext, format);
+        // 人设、世界书和最近聊天对每个 app 都一样，拆成系统提示词，缓存友好模式会给它打缓存断点；
+        // 「全部刷新」连着刷十几个 app 时，后面的只按缓存价读这一大段，app 自己的要求放在用户消息里。
+        const sharedCut = systemPrompt.indexOf('现在，我正在偷看Ta手机上的');
+        const peekMessages = sharedCut > 0
+            ? [{ role: 'system', content: systemPrompt.slice(0, sharedCut).trim() }, { role: 'user', content: systemPrompt.slice(sharedCut) }]
+            : [{ role: 'user', content: systemPrompt }];
         
         const requestBody = {
             model: model,
-            messages: [{ role: 'user', content: systemPrompt }],
+            messages: peekMessages,
             temperature: 0.8,
             top_p: 0.9,
         };
