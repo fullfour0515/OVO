@@ -241,6 +241,7 @@
             blocks.push(phone);
         }
         blocks.push(buildThemeContext(character));
+        if (window.OvoMusicTogether) blocks.push(window.OvoMusicTogether.prompt(character) || '');
         return blocks.filter(Boolean).join('\n\n');
     }
 

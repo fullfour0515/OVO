@@ -74,7 +74,7 @@
         $('#music-mini').hidden = !t;
         if (t) $('#music-mini').innerHTML = `<button type="button" class="sp-mini-song" data-music-action="player" aria-label="展开播放器">${img(t.cover)}<span><strong>${e(t.name)}</strong><small>${e(ui.together ? '和' + (character()?.realName || character()?.name || '角色') + '一起听' : statusText() || t.artist)}</small></span></button>${ib('together', 'together', '邀请角色一起听')}${ib(playing ? 'pause' : 'play', 'play', playing ? '暂停' : '播放')}${busy ? '<span class="music-spinner" aria-label="加载中"></span>' : ''}<div class="sp-mini-progress"><span id="music-mini-progress"></span></div>`;
         if (floating) {
-            floating.dataset.theme = db.musicSettings.theme; floating.hidden = !t || root.classList.contains('active') || !['playing', 'paused', 'buffering', 'loading'].includes(player.state.status);
+            floating.dataset.theme = db.musicSettings.theme; floating.hidden = true; // 44 不要右下角挂着的小播放器
             if (t) floating.innerHTML = `<button type="button" data-music-action="return" aria-label="返回音乐">${img(t.cover)}<span>${e(t.name)}</span></button><button type="button" data-music-action="play" aria-label="${playing ? '暂停' : '播放'}">${icon(playing ? 'pause' : 'play')}</button><button type="button" data-music-action="hide-float" aria-label="收起音乐控制">${icon('close')}</button>`;
         }
         progress();
@@ -142,8 +142,8 @@
             ui.together = null;
             modal('邀请角色一起听', `<p class="sp-muted">选择一位角色，分享正在播放的音乐。</p>${(db.characters || []).map(c => `<button type="button" class="sp-person music-person-button" data-invite="${e(c.id)}">${avatar(c)}<span><strong>${e(c.realName || c.name)}</strong><small>开始一起听</small></span></button>`).join('') || empty('先在联系人中添加一个角色')}`);
         } else {
-            const t = player.current(), session = ui.together;
-            modal('和' + (c.realName || c.name) + '一起听', `<div class="sp-together-pair"><span class="sp-avatar music-me-avatar">我</span>${icon('together')}${avatar(c)}</div><p class="sp-muted music-center">本次一起听 ${format((Date.now() - session.startedAt) / 1000)}</p>${t ? `<div class="sp-person">${img(t.cover)}<span><strong>${e(t.name)}</strong><small>${e(t.artist)}</small></span>` : empty('选择一首歌，开始收听')}<div class="music-conversations">${session.messages.map(m => `<div class="sp-conversation ${m.role === 'user' ? 'music-user-message' : ''}">${e(m.content)}</div>`).join('')}</div><form id="music-together-form"><input id="music-together-question" class="sp-field" maxlength="1000" placeholder="和角色聊聊这首歌" aria-label="一起听聊天内容"><button type="submit" class="sp-primary" ${session.busy ? 'disabled' : ''}>${session.busy ? '正在回复…' : '发送'}</button></form><button type="button" class="sp-option" data-music-action="share-chat">${icon('share')}<span>分享到角色聊天</span></button><button type="button" class="sp-option" data-music-action="end-together">${icon('close')}<span>结束一起听</span></button>`);
+            const t = player.current(), session = ui.together, name = c.realName || c.name;
+            modal('和' + name + '一起听', `<button type="button" class="sp-option" data-music-action="end-together">${icon('close')}<span>结束一起听</span></button><div class="sp-together-pair"><span class="sp-avatar music-me-avatar">我</span>${icon('together')}${avatar(c)}</div><p class="sp-muted music-center">已经一起听了 ${format((Date.now() - session.startedAt) / 1000)}</p>${t ? `<div class="sp-person">${img(t.cover)}<span><strong>${e(t.name)}</strong><small>${e(t.artist)}</small></span></div>` : ''}<p class="sp-muted music-center">回聊天里跟${e(name)}说话就行，他能看到正在放的歌、附近几句歌词和你的歌单，也能帮你切歌。</p><button type="button" class="sp-primary music-full-button" data-music-action="go-chat">去聊天</button>`);
         }
     }
     // Music conversations use the existing role configuration and stay in their own session.
@@ -211,7 +211,8 @@
         translation: () => { ui.translating = !ui.translating; renderPlayer(); },
         'lyric-sync': () => { ui.follow = true; if ($('#music-lyrics')) delete $('#music-lyrics').dataset.index; progress(); },
         close, settings, transfer, together,
-        'end-together': () => { ui.together?.controller?.abort(); ui.together = null; close(); mini(); renderPlayer(); toast('已结束一起听'); },
+        'end-together': () => { ui.together?.controller?.abort(); ui.together = null; window.OvoMusicTogether?.end(); close(); mini(); renderPlayer(); toast('已结束一起听'); },
+        'go-chat': () => { const c = character(); close(); if (c && typeof openChatRoom === 'function') openChatRoom(c.id, 'private'); else if (typeof switchScreen === 'function') switchScreen('chat-list-screen'); },
         'share-chat': async el => {
             const t = L.find(el.dataset.key) || player.current(); if (!t) throw new Error('请先选择一首歌曲');
             const c = character(); if (!c) { together(); return; }
@@ -307,7 +308,13 @@
         }
         if (b.dataset.homeFilter) { ui.filter = b.dataset.homeFilter; render(); return; }
         if (b.dataset.themeChoice) { db.musicSettings.theme = b.dataset.themeChoice; render(); settings(); void L.save(['musicSettings']).catch(handleError); return; }
-        if (b.dataset.invite) { ui.together?.controller?.abort(); ui.together = { id: b.dataset.invite, startedAt: Date.now(), messages: [], busy: false }; mini(); renderPlayer(); together(); return; }
+        if (b.dataset.invite) {
+            ui.together?.controller?.abort();
+            const session = window.OvoMusicTogether?.start(b.dataset.invite) || { id: b.dataset.invite, startedAt: Date.now() };
+            ui.together = { id: session.id, startedAt: session.startedAt, messages: [], busy: false };
+            close(); mini(); renderPlayer();
+            const c = character(); toast(`在和${c?.realName || c?.name || '他'}一起听了，回聊天里找他`); return;
+        }
         if (b.dataset.lyricIndex !== undefined) { ui.follow = true; player.seek(Math.max(0, player.state.lyric[Number(b.dataset.lyricIndex)]?.time - player.state.lyricOffset)); return; }
         if (b.dataset.musicTimer) {
             const deadline = Date.now() + Number(b.dataset.musicTimer) * 60000; player.state.timer = deadline; player.state.endAfterSong = false;
@@ -318,6 +325,7 @@
     async function init() {
         if (initialized) return; root = document.getElementById('music-screen'); if (!root) return;
         initialized = true; L.init(); player.init();
+        { const saved = window.OvoMusicTogether?.get(); if (saved && (db.characters || []).some(c => c.id === saved.id)) ui.together = { id: saved.id, startedAt: saved.startedAt, messages: [], busy: false }; }
         root.querySelectorAll('[data-music-icon]').forEach(el => { el.innerHTML = icon(el.dataset.musicIcon); });
         floating = document.createElement('div'); floating.id = 'music-floating-player'; floating.className = 'music-floating-player'; floating.hidden = true; floating.setAttribute('aria-label', '音乐播放控制'); document.body.append(floating); floating.addEventListener('click', click);
         root.addEventListener('click', click); root.addEventListener('submit', event => { void submit(event).catch(handleError); });

@@ -716,6 +716,12 @@ function generatePrivateSystemPromptBase(character, opts) {
         }
     }
 
+    // 一起听：正在放的歌、附近歌词、播放列表和歌单，他可以 [切歌：歌名]
+    if (window.OvoMusicTogether) {
+        const listening = window.OvoMusicTogether.prompt(character);
+        if (listening) prompt += `\n${listening}\n\n`;
+    }
+
     // 对话主题（你与用户共用的聊天界面主题，变量注入）
     if (character.allowCharSwitchBubbleCss && Array.isArray(character.bubbleCssThemeBindings) && character.bubbleCssThemeBindings.length > 0) {
         const bubblePresets = db.bubbleCssPresets || [];

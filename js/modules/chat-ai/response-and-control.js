@@ -219,6 +219,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
             const char = db.characters.find(c => c.id === targetChatId);
             const pcResult = executePhoneControlCommands(fullResponse, char);
             if (pcResult.executed) fullResponse = pcResult.cleaned;
+            if (window.OvoMusicTogether && !isBackground) fullResponse = window.OvoMusicTogether.handleCommands(fullResponse, char);
+            else if (window.OvoMusicTogether) fullResponse = fullResponse.replace(/\[切歌[：:][^\]\n]*\]/g, '');
             
             if (fullResponse.includes('[同意关闭]')) {
                 fullResponse = fullResponse.replace(/\[同意关闭\]/g, '').replace(/\n{3,}/g, '\n\n').trim();

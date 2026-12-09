@@ -218,3 +218,6 @@
 .music-floating-player svg{width:19px;height:19px}
 @media(min-width:760px){#music-screen .sp-quick-grid{grid-template-columns:repeat(3,1fr)}#music-screen .sp-content{padding:0 max(16px,calc((100vw - 1100px)/2)) 25px}#music-screen .sp-player{max-width:520px;margin:0 auto;box-shadow:0 0 0 100vw #0009}#music-screen .sp-modal{justify-content:center}#music-screen .sp-sheet{max-width:520px}#music-screen .sp-nav{max-width:520px;margin:auto}#music-screen .sp-mini{max-width:1080px;margin:0 auto}}
 @media(max-height:730px){#music-screen .sp-player-art{max-width:min(100%,29vh);margin:10px auto 14px}#music-screen .sp-player-controls>.sp-play{width:49px;height:49px}#music-screen .sp-player .sp-progress{margin-top:12px}#music-screen .sp-player-tools{margin-bottom:8px}#music-screen .music-lyrics{min-height:140px}}
+
+/* 44 不要右下角挂着的小播放器 */
+#music-floating-player { display: none !important; }
