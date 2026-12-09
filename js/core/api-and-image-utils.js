@@ -1206,15 +1206,25 @@ async function generateGptImage(prompt, overrideSettings = {}, signal = null) {
 
     console.log('[GPT Image] 发送生图请求:', { endpoint, model, size, prompt: finalPrompt });
 
-    let response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body,
-        signal: signal
-    });
+    // 五分钟没回音就放弃，别让按钮一直转“生成中”
+    const timeoutCtrl = new AbortController();
+    const timer = setTimeout(() => timeoutCtrl.abort(), 300000);
+    if (signal) signal.addEventListener('abort', () => timeoutCtrl.abort(), { once: true });
+    const where = endpoint.replace(/^(https?:\/\/[^/]+).*$/i, '$1') + endpoint.replace(/^https?:\/\/[^/]+/i, '').replace(/\?.*$/, '');
+    let response;
+    try {
+        response = await fetch(endpoint, { method: 'POST', headers, body, signal: timeoutCtrl.signal });
+    } catch (err) {
+        clearTimeout(timer);
+        if (signal?.aborted) throw err;
+        if (err?.name === 'AbortError') throw new Error(`等了五分钟接口没回应（中转站一般生成完才记账，没记录说明它还没出图）（${where}）`);
+        throw new Error(`请求没发到接口：浏览器连不上 ${where}，多半是地址填错或这个站不允许网页直接调用（跨域）`);
+    }
+    clearTimeout(timer);
 
     if (!response.ok) {
         const error = await _imageReadError(response, 'GPT 生图');
+        error.message = `${error.message}（${response.status} · ${where}）`;
         // 有的 gpt-image 接口不认 response_format，报这个就去掉它再试一次
         if (!faceReference && /response_format/i.test(error?.message || '')) {
             response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ model, prompt: finalPrompt, n: 1, size }), signal });
