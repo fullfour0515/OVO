@@ -1,4 +1,11 @@
+// 珂珂嫌乱：更新日志、写在前面、软件介绍、404、404-群聊 和 心之信箱 默认藏起来。
+// 代码都还在，想找回来就在控制台执行 localStorage.setItem('ovoShowTutorialExtras','1') 再刷新。
+function ovoShowTutorialExtras() {
+    try { return localStorage.getItem('ovoShowTutorialExtras') === '1'; } catch (e) { return false; }
+}
+
 function renderTutorialContent() {
+    const showExtras = ovoShowTutorialExtras();
     const tutorialContentArea = document.getElementById('tutorial-content-area');
     const mode = typeof getAppearanceMode === 'function' ? getAppearanceMode() : 'classic';
     const isModern = mode === 'modern';
@@ -35,7 +42,7 @@ function renderTutorialContent() {
             tutorialContentArea.appendChild(group);
             return list;
         };
-        modernGroups.docs = createGroup('使用说明');
+        modernGroups.docs = showExtras ? createGroup('使用说明') : document.createElement('div');
         modernGroups.data = createGroup('数据管理');
         modernGroups.clean = createGroup('数据清理');
         modernGroups.github = createGroup('云端备份');
@@ -56,9 +63,9 @@ function renderTutorialContent() {
         {title: '404-群聊', imageUrls: ['https://i.postimg.cc/X7LSmRTJ/404.jpg']}
     ];
 
-    renderUpdateLog(docsContainer);
+    if (showExtras) renderUpdateLog(docsContainer);
 
-    tutorials.forEach(tutorial => {
+    (showExtras ? tutorials : []).forEach(tutorial => {
         const item = document.createElement('div');
         const imagesHtml = tutorial.imageUrls.map(url => `<img src="${url}" alt="${tutorial.title}教程图片">`).join('');
         
@@ -1389,13 +1396,13 @@ function renderTutorialContent() {
         modernGroups.github.appendChild(fileUpdateSection);
         modernGroups.github.appendChild(bgToastSection);
         modernGroups.github.appendChild(hapticSection);
-        modernGroups.github.appendChild(feedbackSection);
+        if (showExtras) modernGroups.github.appendChild(feedbackSection);
     } else {
         tutorialContentArea.appendChild(githubSection);
         tutorialContentArea.appendChild(fileUpdateSection);
         tutorialContentArea.appendChild(bgToastSection);
         tutorialContentArea.appendChild(hapticSection);
-        tutorialContentArea.appendChild(feedbackSection);
+        if (showExtras) tutorialContentArea.appendChild(feedbackSection);
     }
     window.UWUFeedback?.refreshIndicators();
     window.OVOFileUpdate.renderState();

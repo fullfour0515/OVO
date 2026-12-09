@@ -163,6 +163,9 @@ function renderWorldBookList(expandedCategory = null) {
                         const paths = contact.worldBookBinding?.categoryPaths;
                         if (Array.isArray(paths)) contact.worldBookBinding.categoryPaths = paths.map(path => path === oldFullPath || path.startsWith(`${oldFullPath}/`) ? newFullPath + path.slice(oldFullPath.length) : path);
                     });
+                    if (!parentPath && Array.isArray(db.worldBookCategoryOrder)) {
+                        db.worldBookCategoryOrder = db.worldBookCategoryOrder.map(k => k === nodeName ? trimmed : k);
+                    }
                     await saveData();
                     renderWorldBookList();
                     showToast('分类名已修改');
@@ -194,82 +197,27 @@ function renderWorldBookList(expandedCategory = null) {
     }
 
     // 从根节点开始渲染 (读取保存的分类顺序)
-    let rootKeys = Object.keys(categoryTree);
-    if (db.worldBookCategoryOrder) {
-        rootKeys.sort((a, b) => {
-            const indexA = db.worldBookCategoryOrder.indexOf(a);
-            const indexB = db.worldBookCategoryOrder.indexOf(b);
-            if (indexA === -1 && indexB === -1) return a.localeCompare(b);
-            if (indexA === -1) return 1;
-            if (indexB === -1) return -1;
-            return indexA - indexB;
-        });
-    } else {
-        rootKeys.sort((a, b) => {
-            if (a === '未分类') return 1;
-            if (b === '未分类') return -1;
-            return a.localeCompare(b);
-        });
-    }
+    const rootKeys = typeof worldBookSortRootNames === 'function'
+        ? worldBookSortRootNames(Object.keys(categoryTree))
+        : Object.keys(categoryTree);
 
     rootKeys.forEach(rootKey => {
         const section = renderCategoryNode(rootKey, categoryTree[rootKey]);
         worldBookListContainer.appendChild(section);
     });
 
-    // 初始化分类拖拽排序（移动端/触摸设备不启用，避免影响点击）
-    const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-    if (typeof Sortable !== 'undefined' && !isWorldBookMultiSelectMode && !searchKeyword && !isTouchDevice) {
-        categorySortable = new Sortable(worldBookListContainer, {
-            animation: 150,
-            handle: '.collapsible-header', // 点击头部拖拽
-            ghostClass: 'sortable-ghost',
-            onEnd: async function () {
-                const newOrder = Array.from(worldBookListContainer.children).map(el => {
-                    const categoryPath = el.dataset.category;
-                    return categoryPath.split(/[\/\\]/)[0]; // 记录根节点顺序
-                });
-                db.worldBookCategoryOrder = newOrder;
+    // 长按整本书拖动排序：书的先后决定整本条目在提示词里的先后
+    if (typeof ovoLongPressSort === 'function') {
+        ovoLongPressSort(worldBookListContainer, {
+            itemSelector: '.collapsible-section',
+            keyOf: el => (el.dataset.category || '').split(/[\/\\]/)[0],
+            enabled: () => !isWorldBookMultiSelectMode && !(document.getElementById('world-book-search-input')?.value || '').trim() && (document.getElementById('world-book-filter-select')?.value || 'all') === 'all',
+            onDrop: async (keys) => {
+                const all = Object.keys(Object.fromEntries((db.worldBooks || []).map(b => [typeof worldBookRootName === 'function' ? worldBookRootName(b) : b.category, 1])));
+                const rest = (db.worldBookCategoryOrder || []).filter(k => !keys.includes(k));
+                db.worldBookCategoryOrder = [...keys, ...rest.filter(k => all.includes(k))];
                 await saveData();
             }
-        });
-
-        // 初始化条目拖拽排序
-        const lists = worldBookListContainer.querySelectorAll('.list-container');
-        lists.forEach(listEl => {
-            const sortable = new Sortable(listEl, {
-                animation: 150,
-                group: 'worldBookItems', // 允许在不同分类间拖拽
-                ghostClass: 'sortable-ghost',
-                onEnd: async function (evt) {
-                    // 更新数据库中的分类和顺序
-                    const itemEl = evt.item;
-                    const bookId = itemEl.dataset.id;
-                    const book = db.worldBooks.find(b => b.id === bookId);
-                    
-                    const newSection = itemEl.closest('.collapsible-section');
-                    if (newSection && book) {
-                        book.category = newSection.dataset.category;
-                    }
-
-                    // 重新排序 db.worldBooks (简单地把当前列表的所有书移到最后，保持它们之间的相对顺序)
-                    // 更严谨的做法是更新所有书籍的 order 字段，但这里为了简便，依赖数组自身的顺序
-                    const currentListIds = Array.from(evt.to.children).map(el => el.dataset.id);
-                    const otherBooks = db.worldBooks.filter(b => !currentListIds.includes(b.id));
-                    const sortedBooksInList = currentListIds.map(id => db.worldBooks.find(b => b.id === id)).filter(b => b);
-                    
-                    db.worldBooks = [...otherBooks, ...sortedBooksInList];
-
-                    await dexieDB.worldBooks.bulkPut(db.worldBooks);
-                    await saveData();
-                    
-                    // 如果跨分类拖拽了，需要重新渲染以更新数量等
-                    if (evt.from !== evt.to) {
-                        renderWorldBookList(newSection ? newSection.dataset.category : null);
-                    }
-                }
-            });
-            itemSortables.push(sortable);
         });
     }
 }
@@ -278,11 +226,14 @@ function renderWorldBookDetailList(categoryPath) {
     const listContainer = document.getElementById('world-book-detail-list-container');
     if (!listContainer) return;
     listContainer.innerHTML = '';
+    listContainer.classList.add('wb-rows');
 
     itemSortables.forEach(s => {
         try { s.destroy(); } catch (e) {}
     });
     itemSortables = [];
+
+    if (typeof worldBookEnsureOrder === 'function' && worldBookEnsureOrder()) saveData();
 
     let filteredBooks = db.worldBooks.filter(b => worldBookInCategory(b, categoryPath));
 
@@ -311,123 +262,56 @@ function renderWorldBookDetailList(categoryPath) {
 
     if (filteredBooks.length === 0) return;
 
+    const positionLabel = { before: '前', middle: '中', after: '后' };
+
     filteredBooks.forEach(book => {
         const li = document.createElement('li');
-        li.className = 'list-item world-book-item';
-        li.style.cssText = 'border-radius: 12px; margin-bottom: 10px; border: 1px solid #f0f0f0; box-shadow: 0 1px 3px rgba(0,0,0,0.02); overflow: hidden;';
+        li.className = 'list-item world-book-item wb-row';
         li.dataset.id = book.id;
-        
+
         const isDisabled = !!book.disabled;
         if (isDisabled) li.classList.add('world-book-item-disabled');
 
         if (isWorldBookMultiSelectMode) {
             li.classList.add('is-selecting');
-            if (selectedWorldBookIds.has(book.id)) {
-                li.classList.add('selected');
-            }
+            if (selectedWorldBookIds.has(book.id)) li.classList.add('selected');
         }
 
-        const disabledBadge = isDisabled ? ' <span class="world-book-disabled-badge" style="background:#e0e0e0;color:#666;font-size:10px;padding:2px 6px;border-radius:4px;margin-left:6px;">未启用</span>' : '';
-        let metaHTML = '';
-        if (book.alwaysOn !== false) {
-            metaHTML += '<span style="font-size:10px;color:#fff;background:var(--primary-color);padding:2px 6px;border-radius:4px;margin-right:4px;">常驻</span>';
-        }
-        if (book.weight !== undefined) {
-            metaHTML += `<span style="font-size:10px;color:#666;background:#eee;padding:2px 6px;border-radius:4px;margin-right:4px;">权重:${worldBookEscape(book.weight)}</span>`;
-        }
-        
-        let tagsHTML = '';
-        if (Array.isArray(book.tags) && book.tags.length > 0) {
-            tagsHTML = `<div class="item-tags" style="margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px;">${book.tags.map(t => `<span style="font-size:11px;color:var(--primary-color);background:rgba(255,128,171,0.1);padding:3px 8px;border-radius:12px;">#${worldBookEscape(t)}</span>`).join('')}</div>`;
-        }
-        
-        let keywordHTML = '';
-        if (book.alwaysOn === false && Array.isArray(book.keywords) && book.keywords.length > 0) {
-            keywordHTML = `<div style="font-size:12px;color:#888;margin-top:6px; background:#f9f9f9; padding:4px 8px; border-radius:6px; display:inline-block;"><span style="color:#666;">🔑</span> ${worldBookEscape(book.keywords.join(', '))}</div>`;
-        }
-
-        // 显示子分类路径
-        let subCategoryHTML = '';
+        let sub = '';
         if (worldBookCategoryPath(book.category) !== worldBookCategoryPath(categoryPath)) {
-            const relPath = worldBookCategoryPath(book.category).replace(categoryPath + '/', '');
-            subCategoryHTML = `<div style="font-size:11px; color:#999; margin-bottom:4px;">📂 ${worldBookEscape(relPath)}</div>`;
+            sub = worldBookCategoryPath(book.category).replace(categoryPath + '/', '');
         }
-        
+        const pos = positionLabel[book.position] || '前';
+        const trigger = book.alwaysOn !== false
+            ? '<span class="wb-row-mode">常驻</span>'
+            : `<span class="wb-row-mode is-keyword" title="${worldBookEscape((book.keywords || []).join(', '))}">关键词</span>`;
+
         li.innerHTML = `
-            <div class="item-details" style="padding: 12px; ${isWorldBookMultiSelectMode ? 'padding-left: 45px;' : ''}">
-                ${subCategoryHTML}
-                <div class="item-name" style="margin-bottom: 6px; font-size: 15px; font-weight: 600; color: #333;">
-                    ${worldBookEscape(book.name)}
-                    ${book.isGlobal ? ' <span style="display:inline-block;background:#4CAF50;color:white;font-size:10px;padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle;">全局</span>' : ''}
-                    ${disabledBadge}
-                </div>
-                <div style="margin-bottom: 8px;">${metaHTML}</div>
-                <div class="item-preview" style="color: #666; font-size: 13px; line-height: 1.5; background: #fafafa; padding: 10px; border-radius: 8px; margin-top: 8px;">${typeof book.content === 'string' ? worldBookEscape(book.content).replace(/\n/g, '<br>') : '<span role="status">正文格式异常，原始数据已保留。请先导出备份核对内容。</span>'}</div>
-                ${keywordHTML}
-                ${tagsHTML}
-            </div>
+            <span class="wb-row-handle" aria-hidden="true">${isWorldBookMultiSelectMode ? '<span class="wb-row-check"></span>' : '<svg viewBox="0 0 10 16" width="10" height="16"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>'}</span>
+            <span class="wb-row-name">${sub ? `<span class="wb-row-sub">${worldBookEscape(sub)} / </span>` : ''}${worldBookEscape(book.name)}</span>
+            ${book.isGlobal ? '<span class="wb-row-tag is-global">全局</span>' : ''}
+            <span class="wb-row-tag">${pos}</span>
+            ${trigger}
         `;
-        
+
         if (!isWorldBookMultiSelectMode) {
-            const btnWrap = document.createElement('div');
-            btnWrap.className = 'world-book-item-actions';
-            btnWrap.style.cssText = 'position: absolute; right: 12px; top: 12px; display: flex; align-items: center; gap: 8px;';
-            const toggleBtn = document.createElement('button');
-            toggleBtn.type = 'button';
-            toggleBtn.className = 'action-btn world-book-toggle-enabled-btn';
-            toggleBtn.title = isDisabled ? '点击启用' : '点击停用（停用后不会被读取）';
-            toggleBtn.style.cssText = 'padding: 4px 10px; border: none; border-radius: 12px; font-size: 12px; background: ' + (isDisabled ? '#f0f0f0' : '#e8f5e9') + '; color: ' + (isDisabled ? '#666' : '#2e7d32') + '; cursor: pointer; transition: all 0.2s;';
-            toggleBtn.textContent = isDisabled ? '启用' : '停用';
-            toggleBtn.addEventListener('click', async (ev) => {
-                ev.stopPropagation();
+            const sw = document.createElement('label');
+            sw.className = 'wb-row-switch';
+            sw.title = isDisabled ? '已关，不会被读取' : '已开';
+            sw.innerHTML = `<input type="checkbox" ${isDisabled ? '' : 'checked'}><span></span>`;
+            sw.addEventListener('click', ev => ev.stopPropagation());
+            sw.querySelector('input').addEventListener('change', async (ev) => {
                 const b = db.worldBooks.find(wb => wb.id === book.id);
-                if (b) {
-                    b.disabled = !b.disabled;
-                    await saveData();
-                    renderWorldBookDetailList(categoryPath);
-                    showToast(b.disabled ? '已停用，该条目不会被读取' : '已启用');
-                }
-            });
-            const delBtn = document.createElement('button');
-            delBtn.className = 'action-btn';
-            delBtn.style.cssText = 'padding: 4px; border: none; background: transparent; color: #ff3b30; cursor: pointer; display: flex; align-items: center; justify-content: center;';
-            delBtn.title = '删除世界书';
-            delBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
-            delBtn.addEventListener('click', async (ev) => {
-                ev.stopPropagation();
-                if (!confirm('确定要删除这个世界书条目吗？')) return;
-                const bookIdToDelete = book.id;
-                await dexieDB.worldBooks.delete(bookIdToDelete);
-                db.worldBooks = db.worldBooks.filter(wb => wb.id !== bookIdToDelete);
-                db.characters.forEach(char => {
-                    if (char.worldBookIds) char.worldBookIds = char.worldBookIds.filter(id => id !== bookIdToDelete);
-                });
-                db.groups.forEach(group => {
-                    if (group.worldBookIds) group.worldBookIds = group.worldBookIds.filter(id => id !== bookIdToDelete);
-                });
+                if (!b) return;
+                b.disabled = !ev.target.checked;
+                li.classList.toggle('world-book-item-disabled', b.disabled);
+                sw.title = b.disabled ? '已关，不会被读取' : '已开';
                 await saveData();
-                renderWorldBookList(); // 更新首页的数字
-                renderWorldBookDetailList(categoryPath);
-                showToast('世界书条目已删除');
             });
-            btnWrap.appendChild(toggleBtn);
-            btnWrap.appendChild(delBtn);
-            li.appendChild(btnWrap);
+            li.appendChild(sw);
         }
         listContainer.appendChild(li);
     });
-
-    const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-    if (typeof Sortable !== 'undefined' && !isWorldBookMultiSelectMode && !isTouchDevice && !searchInput?.value) {
-        const sortable = new Sortable(listContainer, {
-            animation: 150,
-            ghostClass: 'sortable-ghost',
-            onEnd: async function (evt) {
-                // ... 可以在这里实现同分类下的排序逻辑，当前暂不支持自定义 order
-            }
-        });
-        itemSortables.push(sortable);
-    }
 }
 
 function renderCategorizedWorldBookList(container, books, selectedIds, idPrefix) {
@@ -447,11 +331,18 @@ function renderCategorizedWorldBookList(container, books, selectedIds, idPrefix)
         return acc;
     }, Object.create(null));
 
-    const sortedCategories = Object.keys(groupedBooks).sort((a, b) => {
-        if (a === '未分类') return 1;
-        if (b === '未分类') return -1;
-        return a.localeCompare(b);
-    });
+    let sortedCategories;
+    if (typeof worldBookCompareByRank === 'function') {
+        const byRank = worldBookCompareByRank();
+        Object.values(groupedBooks).forEach(list => list.sort(byRank));
+        sortedCategories = Object.keys(groupedBooks).sort((a, b) => byRank(groupedBooks[a][0], groupedBooks[b][0]));
+    } else {
+        sortedCategories = Object.keys(groupedBooks).sort((a, b) => {
+            if (a === '未分类') return 1;
+            if (b === '未分类') return -1;
+            return a.localeCompare(b);
+        });
+    }
 
     sortedCategories.forEach(category => {
         const categoryBooks = groupedBooks[category];

@@ -39,9 +39,11 @@
     function worldBookEntries(chat) {
         const data = typeof getActiveWorldBooksContents === 'function' ? getActiveWorldBooksContents(chat) : null;
         const order = { before: 0, middle: 1, after: 2 };
+        const byRank = typeof worldBookCompareByRank === 'function' ? worldBookCompareByRank() : null;
         return (data && Array.isArray(data.entries) ? data.entries : []).slice().sort((a, b) => {
             const pa = order[a.position] ?? 1, pb = order[b.position] ?? 1;
             if (pa !== pb) return pa - pb;
+            if (byRank) return byRank(a, b);
             const wa = (db.worldBooks || []).find(w => w.id === a.id)?.weight ?? 100;
             const wb = (db.worldBooks || []).find(w => w.id === b.id)?.weight ?? 100;
             return wa - wb;

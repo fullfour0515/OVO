@@ -500,17 +500,18 @@ function setupWorldBookApp() {
             }
         });
         
-        detailListContainer.addEventListener('touchstart', (e) => {
-            const item = e.target.closest('.world-book-item');
-            if (!item) return;
-            longPressTimer = setTimeout(() => {
-                enterWorldBookMultiSelectMode(item.dataset.id, currentWorldBookCategory);
-            }, 500);
-        });
-        detailListContainer.addEventListener('mouseup', () => clearTimeout(longPressTimer));
-        detailListContainer.addEventListener('mouseleave', () => clearTimeout(longPressTimer));
-        detailListContainer.addEventListener('touchend', () => clearTimeout(longPressTimer));
-        detailListContainer.addEventListener('touchmove', () => clearTimeout(longPressTimer));
+        // 长按：拖动排序；按住不动松手才进多选（在 order.js 里）
+        if (typeof ovoLongPressSort === 'function') {
+            ovoLongPressSort(detailListContainer, {
+                itemSelector: '.world-book-item',
+                enabled: () => !isWorldBookMultiSelectMode && !(document.getElementById('world-book-detail-search-input')?.value || '').trim() && (document.getElementById('world-book-detail-filter-select')?.value || 'all') === 'all',
+                onDrop: async (ids) => {
+                    worldBookApplyEntryOrder(ids);
+                    await saveData();
+                },
+                onHoldRelease: (item) => enterWorldBookMultiSelectMode(item.dataset.id, currentWorldBookCategory)
+            });
+        }
     }
 }
 

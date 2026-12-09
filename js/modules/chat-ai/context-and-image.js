@@ -65,7 +65,11 @@ function getActiveWorldBooksContents(character) {
         return false;
     });
 
-    const sortByWeight = (a, b) => (a.weight !== undefined ? a.weight : 100) - (b.weight !== undefined ? b.weight : 100);
+    // 不看权重了：书的先后 + 书里条目的先后（世界书页面里拖出来的顺序）
+    const sortByWeight = typeof worldBookCompareByRank === 'function'
+        ? worldBookCompareByRank()
+        : (a, b) => (a.weight !== undefined ? a.weight : 100) - (b.weight !== undefined ? b.weight : 100);
+    activeWorldBooks.sort(sortByWeight);
 
     return {
         entries: activeWorldBooks.map(wb => ({ id: wb.id, name: wb.name || '世界书条目', content: wb.content, position: wb.position, origin: wb.isGlobal ? '全局' : linkedChar ? '主角色继承' : isOfflineNode ? '线下绑定' : '角色绑定', reason: wb.alwaysOn !== false ? '常驻' : '关键词触发' })),
