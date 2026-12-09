@@ -327,25 +327,80 @@
     gap: 0;
 }
 .world-book-item.wb-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 46px;
-    padding: 0 12px 0 8px !important;
+    display: block;
+    padding: 0 !important;
     margin: 0 !important;
     border: none;
     border-bottom: 1px solid #f1f1f1;
     border-radius: 0;
     box-shadow: none;
-    background: #fff;
-    overflow: visible;
+    background: #ff3b30;
+    overflow: hidden;
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
 }
 .world-book-item.wb-row:first-child { border-top-left-radius: 12px; border-top-right-radius: 12px; }
 .world-book-item.wb-row:last-child { border-bottom: none; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
-.world-book-item.wb-row:hover { background: #fafafa; box-shadow: none; }
+.world-book-item.wb-row:hover { box-shadow: none; }
+.wb-row-inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 0 12px 0 8px;
+    background: #fff;
+    transition: transform .22s ease;
+}
+.wb-row-del {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 76px;
+    border: none;
+    background: #ff3b30;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+}
+.wb-del-confirm {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0);
+    transition: background .18s ease;
+}
+.wb-del-confirm.show { background: rgba(0,0,0,.28); }
+.wb-del-confirm-card {
+    width: min(280px, 82vw);
+    background: #fff;
+    border-radius: 16px;
+    padding: 18px 18px 14px;
+    box-shadow: 0 12px 36px rgba(0,0,0,.18);
+    transform: translateY(10px) scale(.96);
+    opacity: 0;
+    transition: transform .18s ease, opacity .18s ease;
+}
+.wb-del-confirm.show .wb-del-confirm-card { transform: none; opacity: 1; }
+.wb-del-confirm-title { font-size: 16px; font-weight: 600; color: #222; word-break: break-all; }
+.wb-del-confirm-desc { font-size: 13px; color: #888; margin-top: 6px; line-height: 1.5; }
+.wb-del-confirm-btns { display: flex; gap: 10px; margin-top: 16px; }
+.wb-del-confirm-btns button {
+    flex: 1;
+    height: 38px;
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+    cursor: pointer;
+}
+.wb-del-cancel { background: #f2f2f2; color: #333; }
+.wb-del-ok { background: #ff3b30; color: #fff; }
 .wb-row-handle {
     flex-shrink: 0;
     width: 18px;
@@ -408,10 +463,12 @@
 .wb-row-switch input:checked + span { background: #111; }
 .wb-row-switch input:checked + span::before { transform: translateX(16px); }
 .world-book-item.wb-row.world-book-item-disabled { opacity: 1; }
+.world-book-item.wb-row.is-selecting { background: #fff; }
 .world-book-item.wb-row.world-book-item-disabled .wb-row-name { color: #aaa; }
 
 /* 多选时：把手位置换成勾 */
-.world-book-item.wb-row.selected { padding-left: 8px !important; background: rgba(206, 228, 241, 0.3); }
+.world-book-item.wb-row.selected { padding-left: 0 !important; }
+.world-book-item.wb-row.selected .wb-row-inner { background: #eef5fa; }
 .world-book-item.wb-row.selected::after { display: none; }
 .wb-row-check {
     width: 18px;

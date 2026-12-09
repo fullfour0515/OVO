@@ -286,13 +286,13 @@ function renderWorldBookDetailList(categoryPath) {
             ? '<span class="wb-row-mode">常驻</span>'
             : `<span class="wb-row-mode is-keyword" title="${worldBookEscape((book.keywords || []).join(', '))}">关键词</span>`;
 
-        li.innerHTML = `
+        li.innerHTML = `<div class="wb-row-inner">
             <span class="wb-row-handle" aria-hidden="true">${isWorldBookMultiSelectMode ? '<span class="wb-row-check"></span>' : '<svg viewBox="0 0 10 16" width="10" height="16"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>'}</span>
             <span class="wb-row-name">${sub ? `<span class="wb-row-sub">${worldBookEscape(sub)} / </span>` : ''}${worldBookEscape(book.name)}</span>
             ${book.isGlobal ? '<span class="wb-row-tag is-global">全局</span>' : ''}
             <span class="wb-row-tag">${pos}</span>
             ${trigger}
-        `;
+        </div>`;
 
         if (!isWorldBookMultiSelectMode) {
             const sw = document.createElement('label');
@@ -308,10 +308,126 @@ function renderWorldBookDetailList(categoryPath) {
                 sw.title = b.disabled ? '已关，不会被读取' : '已开';
                 await saveData();
             });
-            li.appendChild(sw);
+            li.querySelector('.wb-row-inner').appendChild(sw);
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'wb-row-del ovo-sort-ignore';
+            del.textContent = '删除';
+            del.addEventListener('click', ev => {
+                ev.stopPropagation();
+                wbConfirmDeleteEntry(book.id, () => renderWorldBookDetailList(categoryPath));
+            });
+            li.appendChild(del);
         }
         listContainer.appendChild(li);
     });
+    if (!isWorldBookMultiSelectMode) wbSetupRowSwipe(listContainer);
+}
+
+// 往左滑出删除按钮
+const WB_DEL_WIDTH = 76;
+function wbCloseOpenRows(container, except) {
+    container.querySelectorAll('.wb-row.is-open').forEach(row => {
+        if (row === except) return;
+        row.classList.remove('is-open');
+        const inner = row.querySelector('.wb-row-inner');
+        if (inner) inner.style.transform = '';
+    });
+}
+function wbSetupRowSwipe(container) {
+    if (!container || container.__wbSwipe) return;
+    container.__wbSwipe = true;
+    let st = null;
+    container.addEventListener('touchstart', e => {
+        if (isWorldBookMultiSelectMode || e.touches.length !== 1) { st = null; return; }
+        const row = e.target.closest('.wb-row');
+        if (!row || e.target.closest('.wb-row-del')) { st = null; return; }
+        const t = e.touches[0];
+        st = { row, inner: row.querySelector('.wb-row-inner'), x0: t.clientX, y0: t.clientY, base: row.classList.contains('is-open') ? -WB_DEL_WIDTH : 0, dx: 0, mode: null };
+        if (!row.classList.contains('is-open')) wbCloseOpenRows(container, row);
+    }, { passive: true });
+    container.addEventListener('touchmove', e => {
+        if (!st || !st.inner) return;
+        if (container.classList.contains('ovo-sort-active')) { st = null; return; }
+        const t = e.touches[0];
+        const dx = t.clientX - st.x0, dy = t.clientY - st.y0;
+        if (!st.mode) {
+            if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+            st.mode = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+            if (st.mode === 'h') st.inner.style.transition = 'none';
+        }
+        if (st.mode !== 'h') return;
+        if (e.cancelable) e.preventDefault();
+        st.dx = dx;
+        const x = Math.max(-WB_DEL_WIDTH - 20, Math.min(0, st.base + dx));
+        st.inner.style.transform = `translateX(${x}px)`;
+    }, { passive: false });
+    const finish = () => {
+        if (!st) return;
+        const { row, inner, mode, base, dx } = st;
+        st = null;
+        if (mode !== 'h' || !inner) return;
+        inner.style.transition = '';
+        const open = base + dx < -WB_DEL_WIDTH / 2;
+        row.classList.toggle('is-open', open);
+        inner.style.transform = open ? `translateX(${-WB_DEL_WIDTH}px)` : '';
+        row.__wbSwiped = Date.now();
+    };
+    container.addEventListener('touchend', finish);
+    container.addEventListener('touchcancel', finish);
+    // 有一条开着的时候，点别处先收回去，不进编辑
+    container.addEventListener('click', e => {
+        if (e.target.closest('.wb-row-del')) return;
+        const row = e.target.closest('.wb-row');
+        if (row && row.__wbSwiped && Date.now() - row.__wbSwiped < 400) { e.stopPropagation(); e.preventDefault(); return; }
+        if (container.querySelector('.wb-row.is-open')) {
+            e.stopPropagation(); e.preventDefault();
+            wbCloseOpenRows(container);
+        }
+    }, true);
+}
+
+// 浮出来的删除确认
+function wbConfirmDeleteEntry(bookId, after) {
+    const book = db.worldBooks.find(wb => wb.id === bookId);
+    if (!book) return;
+    document.querySelector('.wb-del-confirm')?.remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'wb-del-confirm';
+    wrap.innerHTML = `
+        <div class="wb-del-confirm-card" role="dialog" aria-modal="true">
+            <div class="wb-del-confirm-title">删掉「${worldBookEscape(book.name)}」？</div>
+            <div class="wb-del-confirm-desc">删了就没了，绑了它的角色也会一起解绑。</div>
+            <div class="wb-del-confirm-btns">
+                <button type="button" class="wb-del-cancel">取消</button>
+                <button type="button" class="wb-del-ok">删除</button>
+            </div>
+        </div>`;
+    const close = () => {
+        wrap.classList.remove('show');
+        setTimeout(() => wrap.remove(), 180);
+    };
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+    wrap.querySelector('.wb-del-cancel').addEventListener('click', close);
+    wrap.querySelector('.wb-del-ok').addEventListener('click', async () => {
+        close();
+        await dexieDB.worldBooks.delete(bookId);
+        db.worldBooks = db.worldBooks.filter(wb => wb.id !== bookId);
+        (db.characters || []).forEach(char => {
+            if (char.worldBookIds) char.worldBookIds = char.worldBookIds.filter(id => id !== bookId);
+            if (char.offlineWorldBookIds) char.offlineWorldBookIds = char.offlineWorldBookIds.filter(id => id !== bookId);
+        });
+        (db.groups || []).forEach(group => {
+            if (group.worldBookIds) group.worldBookIds = group.worldBookIds.filter(id => id !== bookId);
+            if (group.offlineWorldBookIds) group.offlineWorldBookIds = group.offlineWorldBookIds.filter(id => id !== bookId);
+        });
+        await saveData();
+        renderWorldBookList();
+        if (after) after();
+        showToast('已删除');
+    });
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add('show'));
 }
 
 function renderCategorizedWorldBookList(container, books, selectedIds, idPrefix) {
