@@ -333,6 +333,7 @@ function serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig = 
         } else {
             messages.push({ role: role, content: content, ...(latestTurnProtectionEnabled && msg.id ? { __ovoMessageId: msg.id } : {}) });
        }
+       window.OvoCacheMode?.markHistory(messages[messages.length - 1]);
     });
 
     return messages;

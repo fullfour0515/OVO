@@ -562,10 +562,11 @@ function applyConfiguredImageMode(messages, mode) {
     }));
 }
 
-function toAnthropicMessages(messages) {
+function toAnthropicMessages(messages, markIndex = -1) {
     const system = [];
     const converted = [];
-    (messages || []).forEach(message => {
+    let mark = null;
+    (messages || []).forEach((message, sourceIndex) => {
         if (message.role === 'system' || message.role === 'developer') {
             const content = typeof message.content === 'string' ? message.content : (message.content || []).filter(p => p.type === 'text').map(p => p.text).join('\n');
             if (content) system.push(content); return;
@@ -580,8 +581,12 @@ function toAnthropicMessages(messages) {
             previous.content = oldParts.concat(newParts);
             if (sourceIds.length) previous.__ovoMessageIds = [...(previous.__ovoMessageIds || []), ...sourceIds];
         } else converted.push({ role, content, ...(sourceIds.length ? { __ovoMessageIds: sourceIds } : {}) });
+        if (sourceIndex === markIndex) {
+            const last = converted[converted.length - 1];
+            mark = { message: converted.length - 1, part: Array.isArray(last.content) ? last.content.length - 1 : 0 };
+        }
     });
-    return { system: system.join('\n\n'), messages: converted };
+    return { system: system.join('\n\n'), messages: converted, mark };
 }
 
 function toGeminiContents(messages) {
@@ -805,11 +810,15 @@ function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHead
     const thinking = body.__ovoThinking; delete body.__ovoThinking;
     const messages = applyConfiguredImageMode(Array.isArray(body.messages) ? body.messages : [], settings.imageMode || '');
     if (protocol === 'anthropic') {
-        const converted = toAnthropicMessages(messages);
+        const cacheMode = window.OvoCacheMode;
+        let historyIndex = -1;
+        if (cacheMode && Array.isArray(originalBody.messages)) originalBody.messages.forEach((message, index) => { if (cacheMode.isHistory(message)) historyIndex = index; });
+        const converted = toAnthropicMessages(messages, historyIndex);
         body = { model: body.model || settings.model, max_tokens: body.max_tokens || body.maxTokens || 4096, messages: converted.messages, ...(converted.system ? { system: converted.system } : {}), ...(originalBody.temperature !== undefined ? { temperature: originalBody.temperature } : {}), stream: forceStream || settings.streamEnabled, ...(settings.customBody || {}) };
         endpoint = endpoint && /\/messages(?:\?|$)/.test(endpoint) ? endpoint : `${settings.url.replace(/\/$/, '')}/v1/messages`;
         delete headers.Authorization;
         headers['x-api-key'] ||= getRandomValue(settings.key || ''); headers['anthropic-version'] ||= '2023-06-01'; headers['Content-Type'] = 'application/json';
+        if (cacheMode) cacheMode.applyAnthropicBreakpoints(body, converted.mark);
     } else if (protocol === 'gemini') {
         if (messages.length) {
             const converted = toGeminiContents(messages);

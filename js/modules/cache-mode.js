@@ -177,5 +177,41 @@
         window.addEventListener('load', mountSwitch, { once: true });
     }
 
-    window.OvoCacheMode = { enabled, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor };
+    // Request messages that come from chat history. Kept out of band so nothing extra is serialized.
+    const historyMessages = new WeakSet();
+    function markHistory(message) {
+        if (message && typeof message === 'object') historyMessages.add(message);
+    }
+    function isHistory(message) {
+        return !!message && typeof message === 'object' && historyMessages.has(message);
+    }
+
+    // Anthropic prompt caching: one breakpoint at the end of the system prompt and one at the end of
+    // the last chat-history block. Injected triggers and prefills after that point change every turn,
+    // so they stay outside the cached prefix.
+    function applyAnthropicBreakpoints(body, historyMark) {
+        if (!enabled() || !body || typeof body !== 'object') return body;
+        if (JSON.stringify(body).includes('"cache_control"')) return body;
+        const marker = { type: 'ephemeral' };
+        if (typeof body.system === 'string' && body.system.trim()) {
+            body.system = [{ type: 'text', text: body.system, cache_control: marker }];
+        } else if (Array.isArray(body.system) && body.system.length) {
+            const last = body.system[body.system.length - 1];
+            if (last && last.type === 'text') last.cache_control = marker;
+        }
+        const messages = Array.isArray(body.messages) ? body.messages : [];
+        const target = historyMark && messages[historyMark.message];
+        if (!target) return body;
+        if (typeof target.content === 'string') {
+            if (!target.content) return body;
+            target.content = [{ type: 'text', text: target.content }];
+        }
+        if (!Array.isArray(target.content)) return body;
+        const index = Math.min(historyMark.part, target.content.length - 1);
+        const part = target.content[index];
+        if (part && typeof part === 'object' && !(part.type === 'text' && !part.text)) part.cache_control = marker;
+        return body;
+    }
+
+    window.OvoCacheMode = { enabled, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, applyAnthropicBreakpoints };
 })();
