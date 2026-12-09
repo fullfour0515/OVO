@@ -1,90 +1,97 @@
 /* --- 思维链实时展示（js/modules/thinking-live.js） --- */
-/* 排法照普通收到的气泡：左边空一个头像位，右边「▶ 思维链」胶囊 + 灰底正文框 */
+/* 他回复的头像正上方：「 6s」小标签；思考中时右边多一个滚动小框。点了从底部弹出全文卡片。 */
 
 .ovo-think-wrap.message-wrapper {
-    margin-bottom: 8px;
+    margin-bottom: 3px;
 }
 
-.ovo-think-spacer {
-    width: 36px;
-    min-width: 36px;
+.ovo-think-row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: end;
+    width: 100%;
 }
 
-.ovo-think-block {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    max-width: 75%;
-    min-width: 0;
-    margin: 0 8px;
-}
-
-.ovo-think-pill {
+/* 头像那一列：苹果 + 秒数 */
+.ovo-think-tag {
     -webkit-appearance: none;
     appearance: none;
+    justify-self: start;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 12px 5px 10px;
+    gap: 2px;
+    min-width: 36px;
+    height: 18px;
+    padding: 0 5px;
     border: 0;
     border-radius: 999px;
-    background: rgba(120, 120, 128, 0.12);
-    color: #8a8a8e;
+    background: rgba(255, 255, 255, 0.55);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    color: #8e8e93;
     font: inherit;
-    font-size: calc(13px * var(--app-font-scale, 1));
-    line-height: 1.3;
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-    max-width: 100%;
+    position: relative;
+    z-index: 1;
 }
 
-.ovo-think-pill:active {
-    opacity: 0.6;
+.ovo-think-tag:active {
+    transform: scale(0.92);
 }
 
-.ovo-think-caret {
-    display: inline-block;
-    font-size: 9px;
-    line-height: 1;
-    color: #7a7a7e;
-    transition: transform 0.2s ease;
-}
-
-.ovo-think-icon {
+.ovo-think-apple {
     display: inline-flex;
-    color: #9a9a9e;
+    flex-shrink: 0;
 }
 
-.ovo-think-label {
-    white-space: nowrap;
+.ovo-think-apple svg {
+    display: block;
+    margin-top: -1px;
 }
 
-.ovo-think-meta {
-    white-space: nowrap;
-    opacity: 0.75;
-}
-
-.ovo-think-meta:empty {
+.ovo-think-sec:empty {
     display: none;
 }
 
+.ovo-think-wrap.is-thinking .ovo-think-apple {
+    animation: ovo-think-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes ovo-think-breathe {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+
+/* 思考中的滚动小框：放在气泡那一列，只露最近几行 */
 .ovo-think-box {
     display: none;
     box-sizing: border-box;
-    width: 100%;
-    padding: 11px 14px;
+    max-width: 75%;
+    margin: 0 0 0 8px;
+    padding: 8px 12px;
     border-radius: 14px;
-    background: rgba(120, 120, 128, 0.1);
-    color: #3c3c43;
-    font-size: calc(14px * var(--app-font-scale, 1));
-    line-height: 1.75;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
-    -webkit-user-select: text;
-    user-select: text;
+    background: rgba(120, 120, 128, 0.12);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    color: #6e6e73;
+    font-size: 13px;
+    line-height: 1.6;
+    max-height: calc(1.6em * 3 + 16px);
+    overflow: hidden;
+    cursor: pointer;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.8em);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 1.8em);
+}
+
+.ovo-think-wrap.is-thinking .ovo-think-box {
+    display: block;
 }
 
 .ovo-think-text {
@@ -93,36 +100,6 @@
     word-break: break-word;
 }
 
-/* 正在想 or 已展开：显示正文框，箭头朝下 */
-.ovo-think-wrap.is-thinking .ovo-think-box,
-.ovo-think-wrap.is-open .ovo-think-box {
-    display: block;
-}
-
-.ovo-think-wrap.is-thinking .ovo-think-caret,
-.ovo-think-wrap.is-open .ovo-think-caret {
-    transform: rotate(90deg);
-}
-
-/* 正在想且没展开：只露最近几行，旧的往上滚走，顶上淡出 */
-.ovo-think-wrap.is-thinking:not(.is-open) .ovo-think-box {
-    max-height: calc(1.75em * 4 + 22px);
-    overflow: hidden;
-    cursor: pointer;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 2.2em);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 2.2em);
-}
-
-.ovo-think-wrap.is-thinking .ovo-think-icon {
-    animation: ovo-think-breathe 1.4s ease-in-out infinite;
-}
-
-@keyframes ovo-think-breathe {
-    0%, 100% { opacity: 0.35; transform: scale(0.92); }
-    50% { opacity: 1; transform: scale(1.05); }
-}
-
-/* 刚冒出来时轻轻淡入 */
 .ovo-think-live {
     animation: ovo-think-in 0.25s ease-out;
 }
@@ -132,18 +109,173 @@
     to { opacity: 1; transform: none; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .ovo-think-live,
-    .ovo-think-wrap.is-thinking .ovo-think-icon {
-        animation: none;
-    }
-    .ovo-think-caret {
-        transition: none;
-    }
+/* ---------- 底部弹出的全文卡片 ---------- */
+
+.ovo-think-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 9000;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0);
+    transition: background 0.3s ease;
 }
 
-@media (max-width: 480px) {
-    .ovo-think-block {
-        max-width: 78%;
+.ovo-think-overlay.is-open {
+    background: rgba(0, 0, 0, 0.28);
+}
+
+.ovo-think-sheet {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: calc(100% - 16px);
+    max-width: 560px;
+    max-height: 78%;
+    margin-bottom: max(8px, env(safe-area-inset-bottom));
+    border-radius: 34px;
+    background: rgba(248, 248, 250, 0.86);
+    -webkit-backdrop-filter: blur(28px) saturate(1.6);
+    backdrop-filter: blur(28px) saturate(1.6);
+    box-shadow: 0 -2px 30px rgba(0, 0, 0, 0.14), inset 0 0 0 0.5px rgba(255, 255, 255, 0.6);
+    color: #1c1c1e;
+    transform: translateY(110%);
+    /* duang：带一点回弹 */
+    transition: transform 0.5s cubic-bezier(0.32, 1.32, 0.48, 1);
+    will-change: transform;
+}
+
+.ovo-think-overlay.is-open .ovo-think-sheet {
+    transform: translateY(0);
+}
+
+.ovo-think-overlay.is-closing .ovo-think-sheet {
+    transition: transform 0.26s cubic-bezier(0.4, 0, 1, 1);
+    transform: translateY(110%);
+}
+
+.ovo-think-grab {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 2px;
+    touch-action: none;
+}
+
+.ovo-think-grab span {
+    width: 38px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(60, 60, 67, 0.28);
+}
+
+.ovo-think-sheet-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 2px 64px 6px;
+    touch-action: none;
+}
+
+.ovo-think-sheet-title {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.ovo-think-copy {
+    -webkit-appearance: none;
+    appearance: none;
+    position: absolute;
+    right: 14px;
+    top: 50%;
+    transform: translateY(-55%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(120, 120, 128, 0.14);
+    color: #3a3a3c;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.ovo-think-copy:active {
+    opacity: 0.6;
+}
+
+.ovo-think-sheet-body {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 6px 22px 26px;
+}
+
+.ovo-think-sheet-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 10px;
+    color: #6e6e73;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ovo-think-sheet-sub .ovo-think-apple svg {
+    width: 13px;
+    height: 13px;
+}
+
+.ovo-think-overlay.is-live .ovo-think-sheet-sub .ovo-think-apple {
+    animation: ovo-think-breathe 1.4s ease-in-out infinite;
+}
+
+.ovo-think-sheet-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    font-size: 15px;
+    line-height: 1.8;
+    color: #2c2c2e;
+    -webkit-user-select: text;
+    user-select: text;
+}
+
+/* 夜间模式 */
+body.night-mode-active .ovo-think-tag {
+    background: rgba(44, 44, 46, 0.6);
+    color: #a1a1a6;
+}
+
+body.night-mode-active .ovo-think-box {
+    background: rgba(120, 120, 128, 0.22);
+    color: #c7c7cc;
+}
+
+.ovo-think-overlay.is-dark .ovo-think-sheet {
+    background: rgba(44, 44, 46, 0.86);
+    box-shadow: 0 -2px 30px rgba(0, 0, 0, 0.4), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    color: #f2f2f7;
+}
+
+.ovo-think-overlay.is-dark .ovo-think-grab span { background: rgba(235, 235, 245, 0.3); }
+.ovo-think-overlay.is-dark .ovo-think-copy { background: rgba(120, 120, 128, 0.3); color: #f2f2f7; }
+.ovo-think-overlay.is-dark .ovo-think-sheet-sub { color: #a1a1a6; }
+.ovo-think-overlay.is-dark .ovo-think-sheet-text { color: #e5e5ea; }
+
+@media (prefers-reduced-motion: reduce) {
+    .ovo-think-live,
+    .ovo-think-wrap.is-thinking .ovo-think-apple,
+    .ovo-think-overlay.is-live .ovo-think-sheet-sub .ovo-think-apple {
+        animation: none;
+    }
+    .ovo-think-sheet,
+    .ovo-think-overlay.is-closing .ovo-think-sheet {
+        transition: none;
     }
 }

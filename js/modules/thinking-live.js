@@ -1,7 +1,7 @@
 // --- 思维链实时展示 ---
 // 开关在 菜单 → 思维链 顶部「显示思维链」，存本机 localStorage，不进数据库、不影响请求。
-// 开着时：模型思考的那会儿，聊天里冒一个「思考中」小框，思考内容流式滚动；点一下展开全文。
-// 回复完成后，小框收成一条「▶ 思维链」，挂在那组回复上面，随时可点开。
+// 开着时：他回复的头像正上方挂一个「 6s」小标签；思考的那会儿秒数在走，旁边小框里思考流式滚动。
+// 点标签或小框，从底部弹出一张卡片看全文（没想完会接着往下长）。回完小框收起，只留标签。
 // 关着时：所有入口直接返回，聊天表现与原版一致。
 (function () {
     'use strict';
@@ -13,6 +13,7 @@
     let tokenSeed = 0;
     const lives = new Map(); // token -> 一次流式请求的思考状态
     const lastSeconds = new Map(); // chatId -> 最近一次思考用时（秒）
+    let sheet = null; // 当前弹出的全文卡片
 
     function enabled() {
         try { return localStorage.getItem(STORAGE_KEY) === '1'; } catch (_) { return false; }
@@ -32,9 +33,8 @@
     }
 
     function formatSeconds(seconds) {
-        const s = Math.max(0, Math.round(seconds || 0));
-        if (s < 60) return `${s} 秒`;
-        return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+        const value = Number(seconds) || 0;
+        return `${value > 0 ? Math.max(1, Math.round(value)) : 0}s`;
     }
 
     function stripTags(text) {
@@ -54,7 +54,7 @@
             token, chatId, chatType,
             native: '', tagged: '',
             startedAt: 0, endedAt: 0,
-            done: false, open: false, el: null, timer: null, raf: 0, removeTimer: null
+            done: false, el: null, timer: null, raf: 0, removeTimer: null
         });
         return token;
     }
@@ -94,11 +94,41 @@
         live.raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
     }
 
+    // ---------- 头像上方的标签 + 思考中的流式小框 ----------
+
+    // 苹果标志（simple-icons，CC0），iOS 上和系统那个一样
+    const APPLE_ICON = '<svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>';
+
+    // 一行：左边头像那一列放标签，右边（只在思考中）放滚动小框
+    function buildBlock() {
+        const wrap = document.createElement('div');
+        wrap.className = 'message-wrapper received ovo-think-wrap';
+        wrap.innerHTML =
+            '<div class="ovo-think-row">' +
+            '<button type="button" class="ovo-think-tag" aria-label="查看思维链">' +
+            `<span class="ovo-think-apple">${APPLE_ICON}</span>` +
+            '<span class="ovo-think-sec"></span>' +
+            '</button>' +
+            '<div class="ovo-think-box"><div class="ovo-think-text"></div></div>' +
+            '</div>';
+        return wrap;
+    }
+
+    function setSeconds(wrap, text) {
+        const sec = wrap.querySelector('.ovo-think-sec');
+        sec.textContent = text || '';
+    }
+
     function buildLiveEl(live) {
         const wrap = buildBlock();
         wrap.classList.add('ovo-think-live', 'is-thinking');
         wrap.dataset.thinkToken = live.token;
-        bindToggle(wrap, open => { live.open = open; });
+        const open = event => {
+            event.stopPropagation();
+            openSheet(() => liveText(live), () => !live.done && !live.endedAt, () => elapsed(live));
+        };
+        wrap.querySelector('.ovo-think-tag').addEventListener('click', open);
+        wrap.querySelector('.ovo-think-box').addEventListener('click', open);
         return wrap;
     }
 
@@ -109,7 +139,6 @@
         if (!area) return null;
         const stick = nearBottom(area);
         live.el = buildLiveEl(live);
-        if (live.open) live.el.classList.add('is-open');
         area.appendChild(live.el);
         if (stick) area.scrollTop = area.scrollHeight;
         if (!live.timer && !live.done) live.timer = setInterval(() => updateHead(live), 1000);
@@ -126,7 +155,7 @@
         if (!el || !el.isConnected) return;
         const thinkingNow = !live.done && !live.endedAt;
         el.classList.toggle('is-thinking', thinkingNow);
-        setPillText(el, thinkingNow ? '思考中…' : null, formatSeconds(elapsed(live)));
+        setSeconds(el, formatSeconds(elapsed(live)));
     }
 
     function render(live) {
@@ -139,6 +168,7 @@
         el.querySelector('.ovo-think-text').textContent = liveText(live).replace(/^\s+/, '');
         box.scrollTop = box.scrollHeight;
         updateHead(live);
+        if (sheet) sheet.refresh();
         if (stick && area) area.scrollTop = area.scrollHeight;
     }
 
@@ -150,6 +180,7 @@
         if (live.timer) { clearInterval(live.timer); live.timer = null; }
         if (live.startedAt) lastSeconds.set(live.chatId, Math.max(1, Math.round(elapsed(live))));
         updateHead(live);
+        if (sheet) sheet.refresh();
         live.removeTimer = setTimeout(() => drop(live), REMOVE_FALLBACK_MS);
     }
 
@@ -177,16 +208,9 @@
         lives.forEach(live => { if (live.chatId === chatId && live.done) drop(live); });
     }
 
-    // 保存下来的「思考过程」条出现时，顶替同一聊天已想完的小框
+    // 保存下来的标签出现时，顶替同一聊天已想完的小框
     function replaceFinished(chatId) {
-        let wasOpen = false;
-        lives.forEach(live => {
-            if ((!chatId || live.chatId === chatId) && live.done) {
-                if (live.open) wasOpen = true;
-                drop(live);
-            }
-        });
-        return wasOpen;
+        lives.forEach(live => { if ((!chatId || live.chatId === chatId) && live.done) drop(live); });
     }
 
     function takeMeta(chatId) {
@@ -195,72 +219,136 @@
         return seconds ? { thinkingSeconds: seconds } : {};
     }
 
-    // ---------- 小框/思维链条的公共外形 ----------
-    // 照聊天气泡的排法：左边留一个头像宽的空位，右边是「▶ 思维链」胶囊 + 灰底正文框。
-
-    const CLOUD_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 17.5h9a4 4 0 0 0 .6-7.96A5.5 5.5 0 0 0 6.6 8.6 4.5 4.5 0 0 0 7.5 17.5z"/><circle cx="6" cy="20.5" r="1"/><circle cx="3.6" cy="22.4" r=".6"/></svg>';
-
-    function buildBlock() {
-        const wrap = document.createElement('div');
-        wrap.className = 'message-wrapper received ovo-think-wrap';
-        wrap.innerHTML =
-            '<div class="message-bubble-row">' +
-            '<div class="message-info ovo-think-spacer" aria-hidden="true"></div>' +
-            '<div class="ovo-think-block">' +
-            '<button type="button" class="ovo-think-pill">' +
-            '<span class="ovo-think-caret" aria-hidden="true">▶</span>' +
-            `<span class="ovo-think-icon" aria-hidden="true">${CLOUD_ICON}</span>` +
-            '<span class="ovo-think-label">思维链</span>' +
-            '<span class="ovo-think-meta"></span>' +
-            '</button>' +
-            '<div class="ovo-think-box"><div class="ovo-think-text"></div></div>' +
-            '</div>' +
-            '</div>';
-        return wrap;
-    }
-
-    function setPillText(wrap, label, meta) {
-        const open = wrap.classList.contains('is-open');
-        wrap.querySelector('.ovo-think-label').textContent = label || (open ? '隐藏思维链' : '思维链');
-        wrap.querySelector('.ovo-think-meta').textContent = meta ? `· ${meta}` : '';
-    }
-
-    // 点胶囊或正文框：展开全文 / 收起
-    function bindToggle(wrap, onChange) {
-        const toggle = event => {
-            event.stopPropagation();
-            const open = !wrap.classList.contains('is-open');
-            if (event.currentTarget.classList.contains('ovo-think-box') && !open) return; // 已展开时点正文不收起，方便选字
-            wrap.classList.toggle('is-open', open);
-            if (!wrap.classList.contains('is-thinking')) {
-                const label = wrap.querySelector('.ovo-think-label');
-                label.textContent = open ? '隐藏思维链' : '思维链';
-            }
-            onChange(open);
-        };
-        wrap.querySelector('.ovo-think-pill').addEventListener('click', toggle);
-        wrap.querySelector('.ovo-think-box').addEventListener('click', toggle);
-    }
-
-    // ---------- 回完后挂在消息上方的「思维链」条 ----------
-
-    const openedIds = new Set(); // 本次打开过的，重绘时保持展开
+    // ---------- 回完后留在头像上方的标签 ----------
 
     function renderSaved(message, content) {
         if (!enabled()) return null;
         const text = stripTags(content);
         if (!text) return null;
-        const id = message.id || '';
-        if (replaceFinished(typeof currentChatId !== 'undefined' ? currentChatId : null) && id) openedIds.add(id);
+        replaceFinished(typeof currentChatId !== 'undefined' ? currentChatId : null);
         const wrap = buildBlock();
         wrap.classList.add('ovo-think-saved');
-        wrap.dataset.id = id;
-        if (openedIds.has(id)) wrap.classList.add('is-open');
-        wrap.querySelector('.ovo-think-text').textContent = text;
+        wrap.dataset.id = message.id || '';
         const seconds = Number(message.thinkingSeconds) || 0;
-        setPillText(wrap, null, seconds ? formatSeconds(seconds) : '');
-        bindToggle(wrap, open => { if (!id) return; if (open) openedIds.add(id); else openedIds.delete(id); });
+        setSeconds(wrap, seconds ? formatSeconds(seconds) : '');
+        wrap.querySelector('.ovo-think-tag').addEventListener('click', event => {
+            event.stopPropagation();
+            openSheet(() => text, () => false, () => seconds);
+        });
         return wrap;
+    }
+
+    // ---------- 从底部弹出的全文卡片 ----------
+
+    function sheetHost() {
+        return document.querySelector('.phone-screen') || document.body;
+    }
+
+    function openSheet(getText, isLive, getSeconds) {
+        closeSheet(true);
+        const overlay = document.createElement('div');
+        overlay.className = 'ovo-think-overlay';
+        if (document.body.classList.contains('night-mode-active')) overlay.classList.add('is-dark');
+        overlay.innerHTML =
+            '<div class="ovo-think-sheet" role="dialog" aria-modal="true" aria-label="思维链">' +
+            '<div class="ovo-think-grab"><span></span></div>' +
+            '<div class="ovo-think-sheet-head">' +
+            '<div class="ovo-think-sheet-title">思维链</div>' +
+            '<button type="button" class="ovo-think-copy" aria-label="复制">' +
+            '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg>' +
+            '</button>' +
+            '</div>' +
+            '<div class="ovo-think-sheet-body">' +
+            `<div class="ovo-think-sheet-sub"><span class="ovo-think-apple">${APPLE_ICON}</span><span class="ovo-think-sheet-meta"></span></div>` +
+            '<div class="ovo-think-sheet-text"></div>' +
+            '</div>' +
+            '</div>';
+        const panel = overlay.querySelector('.ovo-think-sheet');
+        const body = overlay.querySelector('.ovo-think-sheet-body');
+        const textEl = overlay.querySelector('.ovo-think-sheet-text');
+        const metaEl = overlay.querySelector('.ovo-think-sheet-meta');
+
+        const state = {
+            overlay,
+            refresh() {
+                const live = isLive();
+                const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+                textEl.textContent = String(getText() || '').replace(/^\s+/, '');
+                const sec = getSeconds();
+                metaEl.textContent = live ? `思考中 · ${formatSeconds(sec)}` : (sec ? `思考了 ${formatSeconds(sec)}` : '思考过程');
+                overlay.classList.toggle('is-live', live);
+                if (live && follow) body.scrollTop = body.scrollHeight;
+            }
+        };
+        state.timer = setInterval(() => { if (isLive()) state.refresh(); }, 1000);
+
+        overlay.addEventListener('click', event => { if (event.target === overlay) closeSheet(); });
+        overlay.querySelector('.ovo-think-copy').addEventListener('click', event => {
+            event.stopPropagation();
+            copyText(String(getText() || '').trim());
+        });
+        bindDragToClose(overlay.querySelector('.ovo-think-grab'), panel);
+        bindDragToClose(overlay.querySelector('.ovo-think-sheet-head'), panel);
+
+        sheetHost().appendChild(overlay);
+        sheet = state;
+        state.refresh();
+        body.scrollTop = isLive() ? body.scrollHeight : 0;
+        void overlay.offsetHeight; // 先落到初始位置，再弹上来
+        overlay.classList.add('is-open');
+    }
+
+    function closeSheet(immediate) {
+        if (!sheet) return;
+        const { overlay, timer } = sheet;
+        clearInterval(timer);
+        sheet = null;
+        if (immediate) { overlay.remove(); return; }
+        overlay.classList.remove('is-open');
+        overlay.classList.add('is-closing');
+        setTimeout(() => overlay.remove(), 280);
+    }
+
+    // 按住顶部往下拉，拉过一截就收起
+    function bindDragToClose(handle, panel) {
+        let startY = null;
+        let dy = 0;
+        handle.addEventListener('touchstart', event => {
+            startY = event.touches[0].clientY;
+            dy = 0;
+            panel.style.transition = 'none';
+        }, { passive: true });
+        handle.addEventListener('touchmove', event => {
+            if (startY === null) return;
+            dy = Math.max(0, event.touches[0].clientY - startY);
+            panel.style.transform = `translateY(${dy}px)`;
+        }, { passive: true });
+        const release = () => {
+            if (startY === null) return;
+            startY = null;
+            panel.style.transition = '';
+            panel.style.transform = '';
+            if (dy > 90) closeSheet();
+        };
+        handle.addEventListener('touchend', release);
+        handle.addEventListener('touchcancel', release);
+    }
+
+    async function copyText(value) {
+        try {
+            await navigator.clipboard.writeText(value);
+        } catch (_) {
+            const area = document.createElement('textarea');
+            area.value = value;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand('copy'); } catch (__) { /* ignore */ }
+            area.remove();
+        }
+        if (typeof showToast === 'function') showToast('已复制思维链');
     }
 
     // ---------- 设置开关（插在 菜单 → 思维链 页顶部） ----------
@@ -276,7 +364,7 @@
         group.className = 'kkt-group ovo-think-setting';
         group.innerHTML =
             '<div class="kkt-item">' +
-            '<div class="kkt-item-label">显示思维链<p>回复时实时滚动显示思考，点开看全文；回完收成「思考过程」挂在消息上</p></div>' +
+            '<div class="kkt-item-label">显示思维链<p>回复时头像上方显示思考秒数，想的时候思考边出边滚；点一下从底部弹出全文</p></div>' +
             '<div class="kkt-item-control"><label class="kkt-switch">' +
             `<input type="checkbox" id="${SWITCH_ID}"><span class="kkt-slider"></span>` +
             '</label></div>' +
@@ -312,6 +400,6 @@
     window.OvoThinkingLive = {
         enabled, setEnabled,
         begin, pushNative, pushTagged, finish, abort, end,
-        takeMeta, renderSaved
+        takeMeta, renderSaved, closeSheet
     };
 })();
