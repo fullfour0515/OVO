@@ -164,7 +164,7 @@ function serializeChatHistoryForGemini(chat, chatType, historySlice, apiConfig =
             let content = `[${chat.myName}引用“${msg.quote.content}”并回复：${replyText}]`;
             parts = [{text: content}];
         } else if (msg.parts && msg.parts.length > 0) {
-            parts = collapseStickerPartsForAI(msg.parts).map(p => {
+            parts = collapseStickerPartsForAI(msg.parts, stickerImageAllowed(msg, apiConfig, true)).map(p => {
                 if (p.type === 'text' || p.type === 'html') {
                     return {text: p.text};
                 } else if (p.type === 'image') {
@@ -273,7 +273,7 @@ function serializeChatHistoryMessages(chat, chatType, historySlice, apiConfig = 
        } else {
            if (msg.parts && msg.parts.length > 0) {
                let prefixAdded = false;
-               content = collapseStickerPartsForAI(msg.parts).map(p => {
+               content = collapseStickerPartsForAI(msg.parts, stickerImageAllowed(msg, apiConfig, false)).map(p => {
                    if (p.type === 'text' || p.type === 'html') {
                        const textContent = (!prefixAdded) ? (prefix + p.text) : p.text;
                        prefixAdded = true;
@@ -380,11 +380,70 @@ function restoreMissingThinkingStart(response, cotEnabled, chat) {
     return missingStart ? missingStart.start + response : response;
 }
 
-function collapseStickerPartsForAI(parts) {
+// 珂珂发的表情包：模型能看图时直接把表情包本身当图片给他看，不靠画面描述、不另配识图模型。
+// 他自己发的（assistant）不行，接口不允许助手消息里带图。
+function stickerImageAllowed(msg, apiConfig, gemini) {
+    return (part) => {
+        if (!msg || msg.role !== 'user' || !part || typeof part.data !== 'string' || !part.data) return false;
+        const mode = apiConfig && apiConfig.imageMode || '';
+        if (mode === 'reject' || mode === 'description') return false;
+        // 只发已经在本地转成图片数据的；图床链接转不了（跨域拦截）就退回原来的名字/描述，
+        // 免得模型那边下载失败把整条回复弄报错
+        if (gemini) return /^data:image\/(?!gif)/i.test(part.data);
+        return /^data:image\//i.test(part.data);
+    };
+}
+
+const OVO_STICKER_DATA_CACHE = new Map();
+async function inlineStickerImagesForAI(historySlice) {
+    const targets = [];
+    (historySlice || []).forEach(msg => {
+        if (!msg || msg.role !== 'user' || !Array.isArray(msg.parts)) return;
+        msg.parts.forEach(part => { if (part && part.type === 'sticker' && /^https?:\/\//i.test(part.data || '')) targets.push(part); });
+    });
+    if (!targets.length) return;
+    const load = async (url) => {
+        if (OVO_STICKER_DATA_CACHE.has(url)) return OVO_STICKER_DATA_CACHE.get(url);
+        const job = (async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            try {
+                const response = await fetch(url, { signal: controller.signal });
+                if (!response.ok) return null;
+                const blob = await response.blob();
+                if (!/^image\//i.test(blob.type) || blob.size > 4 * 1024 * 1024) return null;
+                return await new Promise(resolve => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+                    reader.onerror = () => resolve(null);
+                    reader.readAsDataURL(blob);
+                });
+            } catch (error) { return null; }
+            finally { clearTimeout(timer); }
+        })();
+        OVO_STICKER_DATA_CACHE.set(url, job);
+        const value = await job;
+        if (!value) OVO_STICKER_DATA_CACHE.delete(url);
+        return value;
+    };
+    await Promise.all(targets.map(async part => {
+        const inlined = await load(part.data);
+        if (inlined) part.data = inlined;
+    }));
+}
+
+function collapseStickerPartsForAI(parts, canShowImage) {
     const result = [];
     for (const part of parts) {
         if (part.type !== 'sticker') {
             result.push(part);
+            continue;
+        }
+        if (canShowImage && canShowImage(part)) {
+            if (!result.some(item => (item.type === 'text' || item.type === 'html') && /表情包[：:]/.test(item.text || ''))) {
+                result.push({ type: 'text', text: '[一个表情包]' });
+            }
+            result.push({ type: 'image', data: part.data, isSticker: true });
             continue;
         }
 
@@ -733,6 +792,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 systemPrompt = "Group chat system prompt not available.";
             }
         }
+
+        // 珂珂发的图床表情包先在本地转成图片数据，模型那边就不用自己去图床下载（下载失败整条回复会报错）
+        await inlineStickerImagesForAI(historySlice);
 
         // 检查是否开启了后台自动识图
         if (db.imageRecognitionEnabled) {
