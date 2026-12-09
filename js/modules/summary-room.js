@@ -61,7 +61,7 @@
         if (chat.myPersona) parts.push(`【${chat.myName || '我'}的人设】\n${chat.myPersona}`);
         const books = worldBookEntries(chat).filter(entry => !r.excludedBooks.includes(entry.id) && entry.content);
         if (books.length) parts.push(`【世界书】\n${books.map(entry => entry.content).join('\n\n')}`);
-        parts.push(`【输出格式】\n只用这一种格式输出，每一段一个气泡，可以分成多段：[${chat.realName}的消息：{消息内容}]`);
+        parts.push(`【输出格式】\n把整份总结放进一个气泡里输出，只用这一种格式，不要拆成多个：[${chat.realName}的消息：{消息内容}]\n气泡里可以分段换行。`);
         return parts.join('\n\n');
     }
 
@@ -241,7 +241,7 @@
                         <button type="button" class="sr-del" data-sr-delete title="删掉这一版">删</button>
                     </div>
                     ${version.reasoning ? `<details class="sr-thinking"><summary>思考过程</summary><div>${esc(version.reasoning)}</div></details>` : ''}
-                    <div class="sr-bubbles">${bubbles.map(text => `<div class="sr-bubble">${esc(text)}</div>`).join('')}</div>
+                    <div class="sr-bubbles"><div class="sr-bubble">${esc(bubbles.join('\n\n'))}</div></div>
                     <div class="sr-usage">${esc(usageLine(version.usage))}${version.seconds ? ` · ${version.seconds}s` : ''}${version.messageCount ? ` · 总结了 ${version.messageCount} 条` : ''}</div>
                     <div class="sr-actions">
                         <button type="button" class="btn btn-secondary btn-small" data-sr-copy>复制</button>
