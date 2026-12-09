@@ -92,14 +92,32 @@ function getChatRequestHistory(chat, chatType = 'private') {
     historySlice = filterHistoryForAI(chat, historySlice);
     // MCP 状态卡本身不进上下文；完成的调用换成一条简短的调用记录带进去，
     // 这样之后几轮他还知道自己真的调过什么工具、拿到了什么。
-    historySlice = historySlice.map(m => {
+    // 返回了图片的调用（查岗截图、摄像头画面），之后几轮也把图片真正带上让他看得见；
+    // 只处理最后一条珂珂消息之前的，本轮正在进行的不动。
+    let lastRealUserIndex = -1;
+    historySlice.forEach((m, i) => { if (m && m.role === 'user' && m.type !== 'mcp_activity' && !m.excludeFromContext) lastRealUserIndex = i; });
+    historySlice = historySlice.map((m, index) => {
         const card = m && m.type === 'mcp_activity' && m.mcpActivity;
         if (!card || !['success', 'failed'].includes(card.status)) return m;
         // 更新前的旧卡片没有完整记录，用卡片上的摘要补一条，起码他知道自己调过
         const record = card.record || { toolName: card.toolName || card.title || '', connectionName: card.connectionName || '', args: '', ok: card.status === 'success', result: card.summary || '' };
         const { type: _type, excludeFromContext: _excluded, mcpActivity: _card, ...rest } = m;
         const args = record.args && record.args !== '{}' ? `，参数 ${record.args}` : '';
-        return { ...rest, role: 'assistant', content: `[系统记录：这里你实际调用了工具 ${record.connectionName ? `${record.connectionName} · ` : ''}${record.toolName}${args}，${record.ok ? '返回' : '失败'}：${record.result || '（无内容）'}]`, isMcpRecord: true };
+        const text = `[系统记录：这里你实际调用了工具 ${record.connectionName ? `${record.connectionName} · ` : ''}${record.toolName}${args}，${record.ok ? '返回' : '失败'}：${record.result || '（无内容）'}]`;
+        const images = Array.isArray(record.images) ? record.images.filter(image => image && image.data) : [];
+        if (images.length && index < lastRealUserIndex) {
+            return {
+                ...rest,
+                role: 'user',
+                content: text,
+                parts: [
+                    { type: 'text', text: `${text}\n[以上是你调用工具拿到的内容，下面是工具返回的图片，不是珂珂发的]` },
+                    ...images.map(image => ({ type: 'image', data: `data:${image.mimeType || 'image/png'};base64,${image.data}` }))
+                ],
+                isMcpRecord: true
+            };
+        }
+        return { ...rest, role: 'assistant', content: text, isMcpRecord: true };
     });
     historySlice = historySlice.filter(m => !m.excludeFromContext && m.type !== 'mcp_activity');
     // 【新增】过滤掉不应进入上下文的消息（如思考过程、被撤回的消息标记等）
@@ -1050,7 +1068,12 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         input.messages.slice(toolBaseLength).forEach(message => {
                             if (!message) return;
                             if (message.role === 'tool') {
-                                const block = { type: 'tool_result', tool_use_id: message.tool_call_id, content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || '') };
+                                const resultText = typeof message.content === 'string' ? message.content : JSON.stringify(message.content || '');
+                                const resultImages = Array.isArray(message.__images) ? message.__images : [];
+                                // 工具返回的图片作为真正的图片放进 tool_result，模型能直接看
+                                const block = { type: 'tool_result', tool_use_id: message.tool_call_id, content: resultImages.length
+                                    ? [{ type: 'text', text: resultText }, ...resultImages.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType || 'image/png', data: image.data } }))]
+                                    : resultText };
                                 const prev = extra[extra.length - 1];
                                 if (prev && prev.role === 'user' && Array.isArray(prev.content) && prev.content.every(b => b.type === 'tool_result')) prev.content.push(block);
                                 else extra.push({ role: 'user', content: [block] });
@@ -1080,7 +1103,8 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                             if (message && message.role === 'tool') {
                                 let responseValue;
                                 try { responseValue = JSON.parse(message.content || '{}'); } catch (error) { responseValue = { result: String(message.content || '') }; }
-                                return { role: 'user', parts: [{ functionResponse: { name: message.name, response: responseValue } }] };
+                                const resultImages = Array.isArray(message.__images) ? message.__images : [];
+                                return { role: 'user', parts: [{ functionResponse: { name: message.name, response: responseValue } }, ...resultImages.map(image => ({ inlineData: { mimeType: image.mimeType || 'image/png', data: image.data } }))] };
                             }
                             return { role: message.role === 'assistant' ? 'model' : 'user', parts: [{ text: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || '') }] };
                         });
@@ -1097,13 +1121,33 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     } else {
                         const { __ovoThinking: _ignoredThinking, ...baseBody } = requestBody;
                         // 和平时一样给系统提示词、历史末尾打缓存断点，再给这次请求的末尾打一个
-                        let toolMessages = input.messages;
+                        // tool 消息带不了图片：一串工具结果之后补一条 user 消息放图片，模型才看得见
+                        let toolMessages = [];
+                        input.messages.forEach((message, index) => {
+                            if (message && message.role === 'tool' && message.__images) {
+                                const { __images: _images, ...clean } = message;
+                                toolMessages.push(clean);
+                            } else toolMessages.push(message);
+                            if (index < toolBaseLength) return;
+                            const next = input.messages[index + 1];
+                            if (!message || message.role !== 'tool' || (next && next.role === 'tool')) return;
+                            // 往回收集这一串工具结果里的图片
+                            const images = [];
+                            for (let i = index; i >= toolBaseLength && input.messages[i] && input.messages[i].role === 'tool'; i--) {
+                                images.unshift(...(input.messages[i].__images || []));
+                            }
+                            if (images.length) toolMessages.push({ role: 'user', content: [
+                                { type: 'text', text: '[系统：以下是刚才工具返回的图片，不是珂珂发的]' },
+                                ...images.map(image => ({ type: 'image_url', image_url: { url: `data:${image.mimeType || 'image/png'};base64,${image.data}` } }))
+                            ] });
+                        });
+                        const baseToolMessages = toolMessages;
                         const cacheMode = window.OvoCacheMode;
                         if (cacheMode) {
                             try {
                                 toolMessages = cacheMode.applyOpenAiBreakpoints(toolMessages, cacheMode.historyBreakpoints(toolMessages), baseBody.model || model);
                                 if (toolMessages.length > toolBaseLength) toolMessages = cacheMode.markTail(toolMessages, baseBody.model || model);
-                            } catch (error) { toolMessages = input.messages; }
+                            } catch (error) { toolMessages = baseToolMessages; }
                         }
                         toolRequestBody = {
                             ...baseBody,

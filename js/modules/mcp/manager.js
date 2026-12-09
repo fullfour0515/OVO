@@ -1438,6 +1438,13 @@
       .test(`${tool && tool.toolName || ''} ${tool && tool.title || ''}`);
   }
 
+  function toolImages(result) {
+    if (!result || !Array.isArray(result.content)) return [];
+    return result.content
+      .filter(item => item && item.type === 'image' && typeof item.data === 'string' && item.data)
+      .map(item => ({ mimeType: item.mimeType || 'image/png', data: item.data }));
+  }
+
   function normalizeToolResult(result, tool, maxLength) {
     const normalized = {
       ok: !(result && result.isError),
@@ -1454,12 +1461,18 @@
         .join('\n');
     }
     if (!normalized.text) normalized.text = resultSummary(result);
+    // 图片单独拿出来，作为真正的图片发给模型看；不再把 base64 当文字塞进 JSON
+    const images = toolImages(result);
+    const rawContent = normalized.structuredData == null && result && Array.isArray(result.content)
+      ? result.content.map(item => item && item.type === 'image' ? { type: 'image', mimeType: item.mimeType, note: '图片已直接发给你看' } : item)
+      : undefined;
     const serialized = JSON.stringify({
       ...normalized,
-      rawContent: normalized.structuredData == null ? result && result.content : undefined
+      rawContent
     });
     const limit = Math.max(2000, Number(maxLength) || 20000);
-    if (serialized.length <= limit) return JSON.parse(serialized);
+    if (serialized.length <= limit) return { ...JSON.parse(serialized), ...(images.length ? { images } : {}) };
+    if (images.length) normalized.images = images;
     normalized.truncated = true;
     normalized.text = truncate(normalized.text, Math.max(500, limit - 500));
     if (normalized.structuredData != null) {
@@ -1559,7 +1572,10 @@
       if (!resultText && result && result.structuredContent !== undefined) resultText = JSON.stringify(result.structuredContent);
       if (!resultText) resultText = activity.summary || '';
       const limit = 1500;
+      // 返回的图片也留着，之后几轮他还能看；单张太大（超过约 1.5MB）就只留文字说明
+      const images = toolImages(result).filter(image => image.data.length <= 2000000);
       record = {
+        ...(images.length ? { images } : {}),
         toolName: activity.toolName || '',
         connectionName: connection.name || '',
         args: activity.request && typeof activity.request === 'object' ? JSON.stringify(activity.request) : '',
