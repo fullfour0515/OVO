@@ -1,0 +1,188 @@
+// 回复 token 小标签：每次回复的最后一条气泡旁显示「13.6k tokens」，点开看明细
+// （输入里缓存命中多少、输出里思考和回答各多少、首响应、耗时、速度、按官方价算的费用）。
+// 数据在回复完成时写到那条消息的 tokenStats 上，跟着聊天记录一起保存。
+(function () {
+    'use strict';
+
+    // 美元 / 百万 tokens：[输入, 输出, 缓存读取倍率]。缓存写入按 1.25 倍（5 分钟）算。
+    const PRICES = [
+        [/fable[-_. ]?5[-_. ]?2|mythos[-_. ]?5[-_. ]?2/, 8, 40, 0.025],
+        [/fable[-_. ]?5[-_. ]?1|mythos[-_. ]?5[-_. ]?1/, 10, 50, 0.025],
+        [/fable[-_. ]?5|mythos[-_. ]?5/, 10, 50, 0.1],
+        [/opus[-_. ]?5[-_. ]?5/, 4, 20, 0.05],
+        [/opus[-_. ]?(?:5|4[-_. ]?[5-8])(?!\d)/, 5, 25, 0.1],
+        [/opus/, 15, 75, 0.1],
+        [/sonnet[-_. ]?5[-_. ]?5/, 2, 10, 0.05],
+        [/sonnet[-_. ]?5(?!\d)/, 2, 10, 0.1],
+        [/sonnet/, 3, 15, 0.1],
+        [/haiku[-_. ]?5[-_. ]?5/, 0.1, 0.5, 0.1],
+        [/haiku[-_. ]?4/, 1, 5, 0.1],
+        [/haiku/, 0.8, 4, 0.1]
+    ];
+
+    function priceOf(model) {
+        const name = String(model || '').toLowerCase();
+        if (!/claude|anthropic|opus|sonnet|haiku|fable|mythos/.test(name)) return null;
+        const row = PRICES.find(([pattern]) => pattern.test(name));
+        return row ? { input: row[1], output: row[2], read: row[3] } : null;
+    }
+
+    function weight(text) {
+        if (window.ChatTokenStats?.weight) return window.ChatTokenStats.weight(String(text || ''));
+        let n = 0;
+        for (const c of String(text || '')) n += /[㐀-鿿]/u.test(c) ? 1.2 : 0.4;
+        return n;
+    }
+
+    // 回复完成时调用：record 是这次请求的 token 记录，messages 是这次新加的消息。
+    function stamp(record, messages) {
+        try {
+            const list = (messages || []).filter(Boolean);
+            const target = [...list].reverse().find(m => m.role === 'assistant' && !m.isThinking);
+            if (!target || !record) return null;
+            const usage = record.usage || {};
+            const thinkingWeight = list.filter(m => m.isThinking).reduce((n, m) => n + weight(m.content), 0);
+            const replyWeight = list.filter(m => !m.isThinking).reduce((n, m) => n + weight(typeof m.content === 'string' ? m.content : ''), 0);
+            let input = usage.input, cached = usage.cached || 0;
+            const write = usage.cacheWrite || 0;
+            if (input != null && cached > input) input = (usage.rawInput || 0) + cached + write;
+            const estimated = input == null || usage.output == null;
+            if (input == null) input = record.estimatedInput || 0;
+            const output = usage.output != null ? usage.output : Math.round(thinkingWeight + replyWeight);
+            let thinking = usage.thinking, thinkingEstimated = false;
+            if (thinking == null && thinkingWeight > 0) {
+                thinking = Math.round(output * thinkingWeight / (thinkingWeight + replyWeight || 1));
+                thinkingEstimated = true;
+            }
+            const sentAt = record.at || Date.now();
+            const doneAt = record.doneAt || usage.at || Date.now();
+            target.tokenStats = {
+                model: record.model || '', input, cached, cacheWrite: write, output,
+                thinking: thinking || 0, thinkingEstimated, estimated,
+                firstByteMs: record.headersAt ? record.headersAt - sentAt : null,
+                firstOutputMs: record.firstOutputAt ? record.firstOutputAt - sentAt : null,
+                totalMs: Math.max(0, doneAt - sentAt)
+            };
+            decorate(target);
+            return target.tokenStats;
+        } catch (error) {
+            console.warn('[OvoTokenBadge] stamp failed', error);
+            return null;
+        }
+    }
+
+    function short(n) {
+        n = Number(n) || 0;
+        return n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n);
+    }
+
+    function money(n) {
+        return n >= 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(5)}`;
+    }
+
+    function currentMessage(id) {
+        if (typeof db === 'undefined' || typeof currentChatId === 'undefined') return null;
+        const chat = (typeof currentChatType !== 'undefined' && currentChatType === 'group' ? db.groups : db.characters)?.find(c => c.id === currentChatId);
+        return chat?.history?.find(m => m.id === id) || null;
+    }
+
+    function decorate(message) {
+        if (!message?.tokenStats || !message.id) return;
+        const area = document.getElementById('message-area');
+        if (!area) return;
+        const wrapper = area.querySelector(`.message-wrapper[data-id="${CSS.escape(message.id)}"]`);
+        if (wrapper) attach(wrapper, message);
+    }
+
+    function attach(wrapper, message) {
+        const row = wrapper.querySelector('.message-bubble-row') || wrapper;
+        if (row.querySelector(':scope > .ovo-token-tag')) return;
+        const s = message.tokenStats;
+        const tag = document.createElement('button');
+        tag.type = 'button';
+        tag.className = 'ovo-token-tag';
+        tag.textContent = `${s.estimated ? '≈' : ''}${short((s.input || 0) + (s.output || 0))} tokens`;
+        tag.addEventListener('click', event => { event.stopPropagation(); open(message); });
+        row.appendChild(tag);
+    }
+
+    function bar(parts) {
+        const total = parts.reduce((n, p) => n + p.value, 0) || 1;
+        return `<div class="ovo-tk-bar">${parts.filter(p => p.value > 0).map(p => `<span class="${p.cls}" style="width:${(p.value / total * 100).toFixed(2)}%"></span>`).join('')}</div>`;
+    }
+
+    function line(label, value, cls = '', note = '') {
+        return `<div class="ovo-tk-line">${cls ? `<i class="${cls}"></i>` : ''}<span>${label}${note ? ` <em>${note}</em>` : ''}</span><b>${value}</b></div>`;
+    }
+
+    function seconds(ms) { return ms == null ? '—' : `${(ms / 1000).toFixed(2)}s`; }
+
+    function open(message) {
+        const s = message.tokenStats;
+        if (!s) return;
+        document.querySelector('.ovo-tk-mask')?.remove();
+        const cached = Math.min(s.cached || 0, s.input || 0);
+        const write = s.cacheWrite || 0;
+        const fresh = Math.max(0, (s.input || 0) - cached - write);
+        const thinking = Math.min(s.thinking || 0, s.output || 0);
+        const answer = Math.max(0, (s.output || 0) - thinking);
+        const total = (s.input || 0) + (s.output || 0);
+        const hitRate = s.input ? Math.round(cached / s.input * 100) : 0;
+        const price = priceOf(s.model);
+        let money1 = '';
+        if (price && !s.estimated) {
+            const cost = (fresh * price.input + cached * price.input * price.read + write * price.input * 1.25 + (s.output || 0) * price.output) / 1e6;
+            const saved = cached * price.input * (1 - price.read) / 1e6;
+            money1 = `<div class="ovo-tk-sep"></div>${line('费用', money(cost))}${cached ? `<div class="ovo-tk-note">缓存节省 ${money(saved)}</div>` : ''}`;
+        }
+        const speed = s.totalMs > 0 && s.output ? `${(s.output / (s.totalMs / 1000)).toFixed(1)} tok/s` : '—';
+        const mask = document.createElement('div');
+        mask.className = 'ovo-tk-mask';
+        mask.innerHTML = `<div class="ovo-tk-card" role="dialog" aria-label="token 明细">
+            <div class="ovo-tk-head"><span>合计</span><b>${total.toLocaleString()} <small>tokens</small></b></div>
+            ${s.model ? `<div class="ovo-tk-model">${String(s.model).replace(/[<>&]/g, '')}</div>` : ''}
+            ${s.estimated ? '<div class="ovo-tk-note">接口这次没回传用量，下面是估算</div>' : ''}
+            <div class="ovo-tk-section">${line('输入', (s.input || 0).toLocaleString())}
+            ${bar([{ cls: 'hit', value: cached }, { cls: 'write', value: write }, { cls: 'miss', value: fresh }])}
+            ${line('缓存命中', cached.toLocaleString(), 'hit', `${hitRate}%`)}
+            ${write ? line('缓存写入', write.toLocaleString(), 'write') : ''}
+            ${line('未缓存', fresh.toLocaleString(), 'miss')}</div>
+            <div class="ovo-tk-section">${line('输出', (s.output || 0).toLocaleString())}
+            ${bar([{ cls: 'hit', value: thinking }, { cls: 'miss', value: answer }])}
+            ${line('思考', thinking.toLocaleString(), 'hit', s.thinkingEstimated ? '按字数估' : '')}
+            ${line('回答', answer.toLocaleString(), 'miss')}</div>
+            <div class="ovo-tk-sep"></div>
+            ${line('首响应', seconds(s.firstByteMs))}${line('首输出', seconds(s.firstOutputMs))}${line('耗时', `${(s.totalMs / 1000).toFixed(1)}s`)}${line('速度', speed)}
+            ${money1}
+        </div>`;
+        mask.addEventListener('click', event => { if (event.target === mask) mask.remove(); });
+        document.body.appendChild(mask);
+    }
+
+    function scan(root) {
+        if (!(root instanceof Element)) return;
+        const wrappers = root.matches('.message-wrapper[data-id]') ? [root] : root.querySelectorAll('.message-wrapper[data-id]');
+        wrappers.forEach(wrapper => {
+            const message = currentMessage(wrapper.dataset.id);
+            if (message?.tokenStats) attach(wrapper, message);
+        });
+    }
+
+    function mount() {
+        if (!document.querySelector('link[href="css/modules/token_badge.css"]')) {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = 'css/modules/token_badge.css';
+            document.head.appendChild(link);
+        }
+        const area = document.getElementById('message-area');
+        if (!area) return;
+        new MutationObserver(records => records.forEach(r => r.addedNodes.forEach(scan))).observe(area, { childList: true, subtree: true });
+        scan(area);
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+    else mount();
+
+    window.OvoTokenBadge = { stamp, open, priceOf };
+})();

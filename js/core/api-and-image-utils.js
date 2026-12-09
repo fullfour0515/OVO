@@ -848,6 +848,8 @@ function prepareAiProviderRequest(settings = {}, originalBody = {}, originalHead
         const cacheMode = window.OvoCacheMode;
         const marked = cacheMode ? cacheMode.applyOpenAiBreakpoints(messages, cacheMode.historyBreakpoints(originalBody.messages), body.model || settings.model) : messages;
         body.messages = normalizeMessagesForProvider(marked, settings.provider);
+        // 让流式回复最后带上用量（含缓存命中），token 小标签才有真实数字
+        if (body.stream && !body.stream_options && /claude|anthropic|opus|sonnet|haiku/i.test(String(body.model || settings.model || ''))) body.stream_options = { include_usage: true };
         body = { ...body, ...(settings.customBody || {}) };
     }
     if (settings.chatEndpoint) endpoint = settings.chatEndpoint.replace(/\{model\}/g, encodeURIComponent(settings.model || '')).replace(/\{key\}/g, encodeURIComponent(getRandomValue(settings.key || '')));

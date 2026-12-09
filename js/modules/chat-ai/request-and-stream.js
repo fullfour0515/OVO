@@ -473,6 +473,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         } catch (_) { /* diagnostics must not affect chat */ }
     };
     let replyTask = null;
+    let activeTokenRecord = null;
     const resilienceEnabled = !isSummary && window.ReplyResilience;
     let requestAbortController = null;
     let replyIdleTimer = null;
@@ -542,11 +543,15 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             return;
         }
         const historyLengthBefore = Array.isArray(chat.history) ? chat.history.length : 0;
+        const historyIdsBefore = new Set(Array.isArray(chat.history) ? chat.history.map(message => message?.id) : []);
         if (await handleAiReplyContent(fullResponse, chat, chatId, chatType, isBackground, isCharBlockedMonologue, replyOptions) === false) {
             throw Object.assign(new Error('回复已显示，但尚未保存到本机。请先导出备份，再重试保存。'), { name: 'StorageWriteError' });
         }
         if (apiConfig._roleBinding && Array.isArray(chat.history)) {
             chat.history.slice(historyLengthBefore).forEach(message => { message.apiUsage = { ...window.RoleApiBindings.describe(apiConfig), elapsedMs: Date.now() - apiStartedAt }; });
+        }
+        if (activeTokenRecord && !isSummary && window.OvoTokenBadge && Array.isArray(chat.history)) {
+            window.OvoTokenBadge.stamp(activeTokenRecord, chat.history.filter(message => message && !historyIdsBefore.has(message.id)));
         }
         if (replyTask && Array.isArray(chat.history)) {
             chat.history.slice(historyLengthBefore).forEach(message => {
@@ -1068,7 +1073,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     method: 'POST', headers: targetHeaders, body: JSON.stringify(targetBody),
                     signal: requestAbortController ? requestAbortController.signal : undefined
                 });
-                if (tokenRecord) { tokenRecord.status = preparedResponse.ok ? 'responded' : 'failed'; preparedResponse._ovoTokenRecord = tokenRecord; }
+                if (tokenRecord) { tokenRecord.status = preparedResponse.ok ? 'responded' : 'failed'; tokenRecord.headersAt = Date.now(); preparedResponse._ovoTokenRecord = tokenRecord; if (preparedResponse.ok) activeTokenRecord = tokenRecord; }
                 touchReplyProgress();
                 return preparedResponse;
             } catch (error) { if (tokenRecord) tokenRecord.status = 'failed'; throw error; }
@@ -1136,6 +1141,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 result = await response.json();
                 touchReplyProgress();
                 if (typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, result, response._ovoTokenRecord);
+                if (response._ovoTokenRecord) response._ovoTokenRecord.firstOutputAt = response._ovoTokenRecord.doneAt = Date.now();
                 console.log('【API完整响应数据】:', result);
             } catch (e) {
                 const text = await response.text();
@@ -1254,6 +1260,7 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
             const extracted = extractAiProviderResponse(parsed, apiType, true);
             fullResponse += extracted.content;
             fullReasoning += extracted.reasoning || '';
+            if (tokenRecord) { if (!tokenRecord.firstOutputAt && (extracted.content || extracted.reasoning)) tokenRecord.firstOutputAt = Date.now(); tokenRecord.doneAt = Date.now(); }
             if (thinkToken) {
                 if (extracted.reasoning) thinkLive.pushNative(thinkToken, extracted.reasoning);
                 else if (extracted.content && !fullReasoning) thinkLive.pushTagged(thinkToken, fullResponse);
