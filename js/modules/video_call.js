@@ -1083,11 +1083,27 @@ const VideoCallModule = {
 
         // 解析所有文字消息（先暂存，不立即显示）
         const parsedMessages = [];
-        const regex = /[\[［]([^\]］]*?)[：:]([\s\S]+?)[\]］]/g;
-        let match;
-        while ((match = regex.exec(cleanedText)) !== null) {
-            const tag = match[1];
-            let content = match[2].trim();
+        // 按括号层级找外层的 [谁的声音：…]，里面的 [whispers] 这类语气标签不会把整句截断
+        const blocks = [];
+        for (let i = 0; i < cleanedText.length; i++) {
+            if (cleanedText[i] !== '[' && cleanedText[i] !== '［') continue;
+            let depth = 0, end = -1;
+            for (let j = i; j < cleanedText.length; j++) {
+                const ch = cleanedText[j];
+                if (ch === '[' || ch === '［') depth++;
+                else if ((ch === ']' || ch === '］') && --depth === 0) { end = j; break; }
+            }
+            if (end < 0) break;
+            const inner = cleanedText.slice(i + 1, end);
+            const colon = inner.search(/[：:]/);
+            if (colon > 0 && !/[\[［]/.test(inner.slice(0, colon)) && inner.slice(colon + 1).trim()) {
+                blocks.push([inner.slice(0, colon), inner.slice(colon + 1)]);
+                i = end;
+            }
+        }
+        for (const match of blocks) {
+            const tag = match[0];
+            let content = match[1].trim();
             let type = 'voice';
             if (tag.includes('画面') || tag.includes('环境') || tag.includes('动作')) {
                 type = 'visual';
@@ -1275,18 +1291,21 @@ const VideoCallModule = {
             `;
         } else {
             // --- 双语解析逻辑 ---
-            let displayContent = content;
+            // 语气标签只给声音用，画面上按语音设置决定显示不显示
+            const shown = (who === 'ai' && typeof MinimaxTTSService !== 'undefined' && MinimaxTTSService.formatVoiceTranscript)
+                ? (MinimaxTTSService.formatVoiceTranscript(content) || content) : content;
+            let displayContent = shown;
             let translation = null;
             
             // 尝试匹配双语格式：原文「译文」 或 原文(译文)
             // 优先匹配「」
-            const bracketMatch = content.match(/^(.+?)「(.+?)」$/);
+            const bracketMatch = shown.match(/^(.+?)「(.+?)」$/);
             if (bracketMatch) {
                 displayContent = bracketMatch[1];
                 translation = bracketMatch[2];
             } else {
                 // 尝试匹配 () 或 （）
-                const parenMatch = content.match(/^(.+?)[\(（](.+?)[\)）]$/);
+                const parenMatch = shown.match(/^(.+?)[\(（](.+?)[\)）]$/);
                 if (parenMatch) {
                     displayContent = parenMatch[1];
                     translation = parenMatch[2];
@@ -1302,7 +1321,7 @@ const VideoCallModule = {
                 `;
             } else {
                 msgDiv.innerHTML = `
-                    <div class="vc-text-voice ${who}">${content}</div>
+                    <div class="vc-text-voice ${who}">${shown}</div>
                 `;
             }
             
