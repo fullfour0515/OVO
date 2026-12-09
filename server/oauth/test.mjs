@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { xxhash64Hex } from './xxhash64.mjs';
 import {
-    SYSTEM_INSTRUCTION, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
+    SYSTEM_INSTRUCTION, applyAnthropicMessagesProtocolConstraints, applyOutputLimits, claudeOAuthDeviceId, claudeOAuthHeaders,
     encodeClaudeOAuthRequest, parseAuthorizationCode, parseClaudeOAuthUsage,
 } from './claude-oauth.mjs';
 import { createOAuthServer, CredentialStore, SettingsStore, normalizeCacheSettings, openAiToAnthropicBody, anthropicToOpenAiResponse, openAiUsage, AnthropicSseToOpenAi } from './server.mjs';
@@ -101,6 +101,61 @@ const defaultVariant = encodeVariant(undefined);
 assert.equal(defaultVariant.parsedBody.system[1].cache_control.ttl, '1h');
 assert.ok(defaultVariant.variantHeaders['anthropic-beta'].includes('extended-cache-ttl-2025-04-11'));
 console.log('✓ 提示缓存三档编码（关 / 5m / 默认 1h）');
+
+// 4d) Kelivo 协议约束（applyAnthropicMessagesProtocolConstraints）：
+// 带 thinking 的请求删 temperature/top_k、top_p 越界删、enabled 时 budget 压到 max_tokens 以下；
+// 不带 thinking 时用户设定的采样参数原样保留（删除式，不是改写成 1）
+{
+    const withThinking = {
+        model: 'claude-opus-4-6', max_tokens: 8192, temperature: 0.6, top_k: 40, top_p: 0.99,
+        thinking: { type: 'enabled', budget_tokens: 2048 },
+        messages: [{ role: 'user', content: 'x' }],
+    };
+    applyAnthropicMessagesProtocolConstraints(withThinking);
+    assert.ok(!('temperature' in withThinking)); // enabled + 0.6 → 发送体无 temperature
+    assert.ok(!('top_k' in withThinking));
+    assert.equal(withThinking.top_p, 0.99); // 区间内保留
+    assert.equal(withThinking.thinking.budget_tokens, 2048); // budget < max_tokens 不动
+
+    const bigBudget = {
+        model: 'claude-opus-4-6', max_tokens: 8192, temperature: 0.6,
+        thinking: { type: 'enabled', budget_tokens: 8192 },
+        messages: [{ role: 'user', content: 'x' }],
+    };
+    applyAnthropicMessagesProtocolConstraints(bigBudget);
+    assert.equal(bigBudget.thinking.budget_tokens, 8192 - 1024); // budget >= max_tokens → 压到 max-1024
+
+    const adaptive = {
+        model: 'claude-opus-4-6', max_tokens: 8192, temperature: 0.6, top_p: 0.5,
+        thinking: { type: 'adaptive' },
+        messages: [{ role: 'user', content: 'x' }],
+    };
+    applyAnthropicMessagesProtocolConstraints(adaptive);
+    assert.ok(!('temperature' in adaptive));
+    assert.ok(!('top_p' in adaptive)); // adaptive + top_p 0.5（<0.95）→ 删除
+
+    const noThinking = {
+        model: 'claude-opus-4-6', max_tokens: 8192, temperature: 0.6, top_k: 40, top_p: 0.5,
+        messages: [{ role: 'user', content: 'x' }],
+    };
+    applyAnthropicMessagesProtocolConstraints(noThinking);
+    assert.equal(noThinking.temperature, 0.6); // 无 thinking → 原样保留
+    assert.equal(noThinking.top_k, 40);
+    assert.equal(noThinking.top_p, 0.5);
+
+    // 编码层确认：按 buildAttempt 顺序（钳制 → 约束 → 编码）后，发送体里确实没有 temperature
+    const wireBody = {
+        model: 'claude-opus-4-6', max_tokens: 8192, temperature: 0.6,
+        thinking: { type: 'enabled', budget_tokens: 1024 },
+        messages: [{ role: 'user', content: 'thinking temperature wire probe' }],
+    };
+    applyOutputLimits(wireBody);
+    applyAnthropicMessagesProtocolConstraints(wireBody);
+    const wireParsed = JSON.parse(encodeClaudeOAuthRequest(wireBody, credentials, claudeOAuthHeaders(credentials), credentials.sessionId));
+    assert.ok(!('temperature' in wireParsed));
+    assert.equal(wireParsed.thinking.type, 'enabled');
+}
+console.log('✓ Kelivo 协议约束（带 thinking 删采样参数 / 无 thinking 原样保留）');
 
 // 4c) 用量解析（fixture 按 Kelivo parseClaudeOAuthUsage 的字段口径推导）
 const legacyUsage = parseClaudeOAuthUsage({

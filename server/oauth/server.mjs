@@ -14,7 +14,7 @@ import {
     ACCOUNT_BETAS, AUTHORIZE_BASE, BOOTSTRAP_URL, CLIENT_ID, COUNT_TOKENS_URL, EXCHANGE_URL, LOGIN_SCOPE,
     MESSAGES_URL, MODELS_URL, OAUTH_BETAS, OAUTH_CACHE_CONTROL, PROFILE_URL, REDIRECT_URI, REFRESH_SCOPE, REFRESH_URL,
     USAGE_URL,
-    adoptRequiredClaudeCodeVersion, applyOutputLimits, claudeOAuthHeaders,
+    adoptRequiredClaudeCodeVersion, applyAnthropicMessagesProtocolConstraints, applyOutputLimits, claudeOAuthHeaders,
     credentialsFromTokenResponse, decodeResponseToolNames, decodeToolName, encodeClaudeOAuthRequest,
     isRevokedBearer, oauthErrorValue, oauthRandomString, parseAuthorizationCode, parseClaudeOAuthUsage, pkceChallenge, versionState,
 } from './claude-oauth.mjs';
@@ -647,6 +647,9 @@ export function createOAuthServer(config) {
             return { headers, payload };
         }
         applyOutputLimits(working);
+        // 对齐 Kelivo 构建顺序：输出钳制之后、编码之前过一遍协议约束
+        //（带 thinking 的请求删 temperature/top_k 等，不改写用户设定的值本身）
+        applyAnthropicMessagesProtocolConstraints(working);
         const payload = encodeClaudeOAuthRequest(working, credentials, headers, credentials.sessionId, cacheControlFor(getCacheSettings()));
         return { headers, payload };
     }

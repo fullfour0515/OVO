@@ -199,6 +199,28 @@ export function applyOutputLimits(body) {
     }
 }
 
+// 复刻 Kelivo 的 applyAnthropicMessagesProtocolConstraints（Claude 请求构建最后一步）：
+// 带 thinking（enabled / adaptive）的请求里，上游不接受 temperature / top_k，
+// top_p 只接受 [0.95, 1.0]——Kelivo 的做法是直接删掉这些字段，而不是改写用户设定的值
+//（用户在 Kelivo 里设的温度保留在设置里，只是不出现在带思考的请求中）。
+// thinking 缺失或 type 为其他值时整条跳过，什么都不动。
+export function applyAnthropicMessagesProtocolConstraints(body) {
+    const thinking = body.thinking;
+    if (!thinking || typeof thinking !== 'object'
+        || (thinking.type !== 'enabled' && thinking.type !== 'adaptive')) return;
+    delete body.temperature;
+    delete body.top_k;
+    if (typeof body.top_p === 'number' && (body.top_p < 0.95 || body.top_p > 1.0)) {
+        delete body.top_p;
+    }
+    if (thinking.type === 'enabled'
+        && typeof thinking.budget_tokens === 'number'
+        && typeof body.max_tokens === 'number'
+        && thinking.budget_tokens >= body.max_tokens) {
+        thinking.budget_tokens = Math.max(body.max_tokens - 1024, 1024);
+    }
+}
+
 function cacheClaudeRequest(system, tools, messages, cache) {
     if (tools.length && !tools.some(tool => tool.cache_control != null)) {
         for (let i = tools.length - 1; i >= 0; i--) {
