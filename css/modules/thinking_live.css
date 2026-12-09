@@ -25,9 +25,7 @@
     padding: 0 5px;
     border: 0;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.55);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
+    background: transparent;
     color: #8e8e93;
     font: inherit;
     font-size: 11px;
@@ -248,7 +246,7 @@
 
 /* 夜间模式 */
 body.night-mode-active .ovo-think-tag {
-    background: rgba(44, 44, 46, 0.6);
+    background: transparent;
     color: #a1a1a6;
 }
 
