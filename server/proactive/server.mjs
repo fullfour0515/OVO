@@ -115,12 +115,14 @@ function mergeRoles(messages) {
     return merged;
 }
 
-export function buildPrompt(state, now) {
+export function buildPrompt(state, now, { manual = false } = {}) {
     const { snapshot, settings } = state;
     const pending = (state.inbox || []).filter(item => item.chatId === snapshot.chatId).map(item => ({ role: 'assistant', content: item.text }));
     const since = Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
     const template = settings.prompt || DEFAULT_WAKE_PROMPT;
     const lines = [template.split('{间隔}').join(describeGap(now - since))];
+    // 手动点「现在发一条试试」时她正开着聊天，别让提示语说反了
+    if (manual) lines.push('（更正：这次是对方在 OVO 里手动点了「现在发一条试试」，她此刻正开着聊天，上面说没打开不准确。）');
     if (pending.length) lines.push('（你之前主动发的消息对方还没看到，不要重复。）');
     if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
     lines.push(SKIP_RULE);
@@ -237,7 +239,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     const reason = force ? (state.snapshot ? '' : '还没收到聊天快照') : whyNot(state, now, context);
     if (reason) return { sent: false, reason };
     try {
-        const { text, thinking } = await generate(api, buildPrompt(state, now), fetchImpl);
+        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force }), fetchImpl);
         // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
         if (!text || isSkip(text)) {
             const at = Date.now();

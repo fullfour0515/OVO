@@ -112,6 +112,8 @@ assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') &
     const later = Date.now() + 61 * 60000;
     const last1 = buildPrompt(after, later).messages.at(-1).content;
     assert.ok(last1.includes('4 小时') && last1.includes('那次你选了不发'));
+    assert.ok(buildPrompt(after, later, { manual: true }).messages.at(-1).content.includes('手动点了「现在发一条试试」'));
+    assert.ok(!last1.includes('手动点了'));
     // 自定义提示词
     skipStore.update(next => { next.settings.prompt = '过了{间隔}，想她吗'; });
     assert.ok(buildPrompt(skipStore.get(), later).messages.at(-1).content.includes('过了4 小时'));
