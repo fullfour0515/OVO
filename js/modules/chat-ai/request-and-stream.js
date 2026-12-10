@@ -1476,8 +1476,12 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 );
             } catch (_) { /* preserve original error handling */ }
         }
+        const cutByBackground = !!(replyTask && window.ReplyResilience?.isBackgroundCut?.(replyTask, error));
         if (replyOptions.memberTask) {
             // Group orchestration owns per-member feedback and foreground controls.
+        } else if (cutByBackground) {
+            // 切到后台连接被系统掐了：不弹错误，切回来自动重新回复
+            if (typeof showToast === 'function') showToast('切走时连接断了，正在重新回复');
         } else if (error.name === 'StorageWriteError') {
             // 保存入口已统一提示；保留恢复任务和页面回复，避免再弹 API 错误。
             console.error('Reply persistence failed:', error);

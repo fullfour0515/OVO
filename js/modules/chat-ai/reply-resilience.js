@@ -256,6 +256,34 @@
             window.KeepAliveModule.notifyTaskEnd(task.id);
         }
         logEvent(task.state, task, task.error && task.error.name);
+        if (task.state === 'interrupted' && wasCutByBackground(task)) scheduleBackgroundResume();
+    }
+
+    // 回复途中切到别的 App，iOS 会把连接掐掉。切回来时自动重新回复，不用手动点。
+    function wasCutByBackground(task) {
+        return !!(task && task.hiddenAt && !task.isBackground);
+    }
+
+    function isBackgroundCut(task, error) {
+        if (!wasCutByBackground(task)) return false;
+        const status = error && error.response && Number(error.response.status);
+        if (status) return false;
+        return !error || error.name === 'TypeError' || error.name === 'TimeoutError' || /load failed|network|connection|fetch/i.test(String(error.message || ''));
+    }
+
+    let backgroundResumeWaiting = false;
+    function scheduleBackgroundResume() {
+        const run = () => setTimeout(() => { void recoverPending(); }, 400);
+        if (document.visibilityState === 'visible') { run(); return; }
+        if (backgroundResumeWaiting) return;
+        backgroundResumeWaiting = true;
+        const onVisible = () => {
+            if (document.visibilityState !== 'visible') return;
+            document.removeEventListener('visibilitychange', onVisible);
+            backgroundResumeWaiting = false;
+            run();
+        };
+        document.addEventListener('visibilitychange', onVisible);
     }
 
     async function cancelForChat(chatId, chatType) {
@@ -505,6 +533,7 @@
         scheduleSessionSave,
         restoreSession,
         recoverPending,
+        isBackgroundCut,
         _test: { RUNNING_STATES, RECOVERABLE_STATES, PENDING_STATES, captureSession, readSession, createId }
     };
 })();
