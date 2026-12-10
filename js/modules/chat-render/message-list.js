@@ -40,6 +40,19 @@ async function _naiAutoGenProcess() {
     _naiAutoGenRunning = false;
 }
 
+function formatTimeDividerIM(timestamp) {
+    const d = new Date(timestamp), now = new Date();
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const week = '周' + '日一二三四五六'[d.getDay()];
+    const dayStart = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((dayStart(now) - dayStart(d)) / 86400000);
+    if (days === 0) return `今天 ${time}`;
+    if (days === 1) return `昨天 ${time}`;
+    if (days > 1 && days < 7) return `${week} ${time}`;
+    if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${week} ${time}`;
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
+}
+
 // 根据时间戳格式设置生成时间字符串
 function formatTimestampByFormat(timestamp, chat) {
     const d = new Date(timestamp);
@@ -125,6 +138,8 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
             const timeText = formatTimeDivider(currentMsgTime);
             
             timeDivider.innerHTML = `<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">${timeText}</div>`;
+            // 给对话框美化用的 iMessage 写法（今天 07:38 / 周五 09:06 / 7月10日 周五 09:06），默认不显示
+            timeDivider.firstChild.dataset.im = formatTimeDividerIM(currentMsgTime);
             fragment.appendChild(timeDivider);
         }
         lastMsgTime = currentMsgTime;
