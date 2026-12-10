@@ -262,6 +262,9 @@ self.addEventListener('push', (event) => {
     } catch (e) {
         data = { title: 'OVO', body: event.data.text() };
     }
+    // 主动消息里的来电：通知写成「给你打电话」，不显示格式字
+    const call = String(data.body || '').match(/发起了(视频|语音)通话/);
+    if (call) data.body = `给你打${call[1]}电话了，现在点开就能接`;
     event.waitUntil(
         self.registration.showNotification(data.title || 'OVO', {
             body: data.body || '',

@@ -3,6 +3,54 @@
 const CAMERA_ON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" class="bi bi-camera-video" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M0 5a2 2 0 0 1 2-2h7.5a2 2 0 0 1 1.983 1.738l3.11-1.382A1 1 0 0 1 16 4.269v7.462a1 1 0 0 1-1.406.913l-3.111-1.382A2 2 0 0 1 9.5 13H2a2 2 0 0 1-2-2V5zm11.5 5.175 3.5 1.556V4.269l-3.5 1.556v4.35zM2 4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H2z"/></svg>`;
 const CAMERA_OFF_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" class="bi bi-camera-video-off" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M10.961 12.365a1.99 1.99 0 0 0 .522-1.103l3.11 1.382A1 1 0 0 0 16 11.731V4.269a1 1 0 0 0-1.406-.913l-3.111 1.382A2 2 0 0 0 9.5 3H4.272l.714 1H9.5a1 1 0 0 1 1 1v6a1 1 0 0 1-.144.518l.605.847zM1.428 4.18A.999.999 0 0 0 1 5v6a1 1 0 0 0 1 1h5.014l.714 1H2a2 2 0 0 1-2-2V5c0-.675.334-1.272.847-1.634l.58.814zM15 11.73l-3.5-1.555v-4.35L15 4.269v7.462zm-4.407 3.56-10-14 .814-.58 10 14-.814.58z"/></svg>`;
 
+// 来电铃声播放器：iOS 只让「被手指碰过」的播放器在之后自己出声。
+// 每次点屏幕时用静音方式碰它一下（静音不会打断你在听的音乐），来电时就能直接响。
+const RingPlayer = {
+    el: null,
+    tone: '',
+    element() {
+        if (!this.el) {
+            this.el = new Audio();
+            this.el.preload = 'auto';
+            this.el.setAttribute('playsinline', '');
+        }
+        return this.el;
+    },
+    unlock() {
+        const el = this.element();
+        if (window.VideoCallModule?.state?.ringAudio === el || !el.paused) return;
+        try {
+            el.muted = true;
+            if (!el.getAttribute('src')) el.src = this.builtinTone();
+            const p = el.play();
+            const stop = () => { try { if (window.VideoCallModule?.state?.ringAudio !== el) { el.pause(); el.currentTime = 0; } } catch (_) {} };
+            if (p && p.then) p.then(stop, () => {}); else stop();
+        } catch (_) {}
+    },
+    // 内置铃声：440+480Hz 双音，响 1.2 秒停 1.8 秒，循环播放
+    builtinTone() {
+        if (this.tone) return this.tone;
+        try {
+            const rate = 8000, seconds = 3, n = rate * seconds;
+            const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+            const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+            w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+            v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+            v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+            w(36, 'data'); v.setUint32(40, n * 2, true);
+            for (let i = 0; i < n; i++) {
+                const t = i / rate;
+                const on = t < 1.2 ? Math.min(1, t * 50, (1.2 - t) * 50) : 0;
+                const sample = on * 0.35 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t));
+                v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true);
+            }
+            this.tone = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+        } catch (_) { this.tone = ''; }
+        return this.tone;
+    }
+};
+['touchend', 'pointerup', 'keydown'].forEach(type => document.addEventListener(type, () => RingPlayer.unlock(), { capture: true, passive: true }));
+
 const VideoCallModule = {
     state: {
         isCallActive: false,
@@ -32,7 +80,7 @@ const VideoCallModule = {
             try {
                 this.state.ringAudio.pause();
                 this.state.ringAudio.currentTime = 0;
-                this.state.ringAudio.src = '';
+                this.state.ringAudio.removeAttribute('src');
                 this.state.ringAudio.load();
             } catch (e) {}
             this.state.ringAudio = null;
@@ -688,9 +736,11 @@ const VideoCallModule = {
         modal.classList.add('visible');
 
         this.stopRingSound();
-        if (db.globalIncomingCallSound) {
+        // 用你点过屏幕时解锁好的那个播放器响铃，iOS 才肯在没人碰屏幕时出声；没设铃声就用内置的嘟嘟声
+        const ringSrc = db.globalIncomingCallSound || RingPlayer.builtinTone();
+        if (ringSrc) {
             try {
-                const ring = new Audio();
+                const ring = RingPlayer.element();
                 ring.preload = 'auto';
                 ring.loop = true;
                 ring.volume = 1;
@@ -713,9 +763,15 @@ const VideoCallModule = {
                 ring.addEventListener('error', () => {
                     console.warn('[VideoCall] 来电铃声加载失败');
                 });
-                ring.src = db.globalIncomingCallSound;
+                ring.muted = false;
+                ring.src = ringSrc;
                 ring.load();
                 this.state.ringAudio = ring;
+                ring.play().catch(() => {});
+                // 冷启动还没碰过屏幕时放不出来：碰一下来电界面就开始响
+                const modalEl = document.getElementById('vc-incoming-modal');
+                const retry = () => { if (this.state.ringAudio === ring && ring.paused) ring.play().catch(() => {}); };
+                if (modalEl) modalEl.addEventListener('touchstart', retry, { once: true, passive: true });
             } catch (e) {}
         }
     },
