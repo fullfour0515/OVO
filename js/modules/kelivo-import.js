@@ -6,6 +6,8 @@
     const HEADER_MD = /^>\s*(.+?)\s+·\s+(.+?)\s*$/;
     const HEADER_TXT = /^(\d{4}年\d{1,2}月\d{1,2}日\s+\d{1,2}:\d{2}(?::\d{2})?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[ T]\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}\.\d{1,2}\.\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?)\s+·\s+(.+?)\s*$/;
     const THINK_LABELS = ['思考内容', 'Thinking content', 'Thinking'];
+    // Kelivo 把「固定上下文起点 / 上下文已压缩 / 已清空」写在消息正文后面，后面可能还跟一段压缩摘要，整段不要
+    const CONTEXT_OP = /^(?:###\s+|\[)(?:固定上下文起[点點]|上下文已[压壓][缩縮]|上下文已清空|Fixed context start|Context compressed|Context cleared)\s+·\s+/;
 
     function parseTime(text) {
         const s = String(text || '').trim();
@@ -29,6 +31,8 @@
     function splitBody(lines) {
         const body = [];
         const thinking = [];
+        const opAt = lines.findIndex(l => CONTEXT_OP.test(l.trim()));
+        if (opAt >= 0) lines = lines.slice(0, opAt);
         for (let i = 0; i < lines.length; i++) {
             const t = lines[i].trim();
             const label = THINK_LABELS.find(l => t === `**${l}**` || t === `[${l}]`);
