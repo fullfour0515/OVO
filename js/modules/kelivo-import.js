@@ -289,7 +289,8 @@
 
     function inject() {
         if (document.getElementById('kelivo-import-btn')) return true;
-        const anchor = document.getElementById('archive-new-game-btn');
+        // 放在原来「聊天记录 导出 / 导入」那一行下面，找不到再放记忆存档那组
+        const anchor = document.getElementById('import-chat-history-btn') || document.getElementById('archive-new-game-btn');
         const group = anchor && anchor.closest('.kkt-group');
         if (!group) return false;
         const item = el('div', { className: 'kkt-item kkt-item-clickable', id: 'kelivo-import-btn' });
