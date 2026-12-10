@@ -44,6 +44,7 @@ window._scheduleBackgroundNaiGen = function(msgId, chatId, chatType, pvContent) 
                     size: result.size || '', seed: result.seed ?? null, atmosphere: result.atmosphere || '',
                     vibeGroup: result.vibeGroup || '', vibeCount: result.vibeCount || 0,
                     faceLock: result.faceLock || null,
+                    sentPrompt: result.sentPrompt || naiPrompt,
                     mimeType: result.mimeType || '', correlationId: result.correlationId || '',
                     requestSnapshot: result.requestSnapshot || null,
                     originalImageUrl: result.originalImageUrl || result.imageUrl,

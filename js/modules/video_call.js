@@ -1242,7 +1242,7 @@ const VideoCallModule = {
 
         try {
             console.log('[VC-ImageGen] 生成视频通话画面, tags:', tags);
-            const result = await generateImageDispatch(parsed?.prompt || tags, null, imageContext);
+            const result = await generateImageDispatch(window.OvoImagePromptKit && callCharacter ? window.OvoImagePromptKit.apply(callCharacter, parsed?.prompt || tags, 'self') : (parsed?.prompt || tags), null, imageContext);
             if (this.state.currentChat !== callCharacter || !this.state.isCallActive) return null;
             if (result && result.imageUrl) {
                 // 等待图片加载完成后再显示（返回 Promise）
@@ -1290,7 +1290,7 @@ const VideoCallModule = {
 
         try {
             console.log('[VC-GPT-ImageGen] 生成视频通话画面, tags:', tags);
-            const result = await generateGptImage(parsed?.prompt || tags, imageContext?.settings || {});
+            const result = await generateGptImage(window.OvoImagePromptKit && callCharacter ? window.OvoImagePromptKit.apply(callCharacter, parsed?.prompt || tags, 'self') : (parsed?.prompt || tags), imageContext?.settings || {});
             if (this.state.currentChat !== callCharacter || !this.state.isCallActive) return null;
             if (result && result.imageUrl) {
                 // 等待图片加载完成后再显示（返回 Promise）

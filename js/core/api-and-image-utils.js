@@ -352,7 +352,12 @@ function openImageViewer(src, msgId = null) {
                 }
                 if (activeMeta?.vibeGroup) logText += `\nVIBE 组: ${activeMeta.vibeGroup}（${activeMeta.vibeCount || 0} 个）`;
                 if (activeMeta?.correlationId) logText += `\n请求 ID: ${activeMeta.correlationId}`;
-                logText += `\n\n[提取的提示词]\n${finalPrompt}`;
+                logText += `\n\n[他写的描述]\n${finalPrompt}`;
+                if (activeMeta?.sentPrompt) {
+                    logText += `\n\n[实际发给生图的完整提示词]\n${activeMeta.sentPrompt}`;
+                } else {
+                    logText += '\n\n（这张图生成时还没记录完整提示词，新生成的图会显示实际发出去的全文）';
+                }
 
                 if (engine === 'novelai' && activeMeta?.requestSnapshot) {
                     const snapshot = activeMeta.requestSnapshot;
@@ -1231,7 +1236,7 @@ async function generateGptImage(prompt, overrideSettings = {}, signal = null) {
     }
 
     console.log('[GPT Image] ✅ 生图成功');
-    return { imageUrl, provider: 'gpt', model, size, atmosphere: merged.atmosphere, faceLock: faceReference?.metadata || null };
+    return { imageUrl, provider: 'gpt', model, size, atmosphere: merged.atmosphere, faceLock: faceReference?.metadata || null, sentPrompt: finalPrompt };
 }
 
 /**
@@ -1576,7 +1581,7 @@ async function generateNovelAiImage(prompt, overrideSettings = {}, signal = null
     return {
         imageUrl: imageDataUrl, originalImageUrl: imageDataUrl, images: imageResults.length ? imageResults : [{ imageUrl: imageDataUrl, seed: commonSeed, index: 0 }], provider: 'novelai', model: requestBody.model,
         size: resolution, seed: imageResults[0]?.seed ?? commonSeed, vibeGroup: vibe.groupName || '', vibeCount: vibe.images.length,
-        faceLock: faceReference?.metadata || null,
+        faceLock: faceReference?.metadata || null, sentPrompt: fullPrompt,
         mimeType: /^data:([^;,]+)/.exec(imageDataUrl)?.[1] || '', correlationId,
         requestSnapshot: {
             input: requestBody.input, model: requestBody.model, action: requestBody.action,
@@ -1635,7 +1640,7 @@ async function generateGoogleImage(prompt, overrideSettings = {}, signal = null)
     return {
         imageUrl: `data:${mimeType};base64,${inline.data}`,
         provider: 'google', model, size: settings.aspectRatio || '', atmosphere: merged.atmosphere,
-        faceLock: faceReference?.metadata || null
+        faceLock: faceReference?.metadata || null, sentPrompt: finalPrompt
     };
 }
 
@@ -1675,7 +1680,8 @@ async function generateStabilityImage(prompt, overrideSettings = {}, signal = nu
     if (!imageUrl) throw new Error('Stability 响应中未找到图片数据');
     return {
         imageUrl, provider: 'stability', model: `stable-image-${service}`,
-        size: settings.aspectRatio || '', seed: settings.seed, atmosphere: merged.atmosphere
+        size: settings.aspectRatio || '', seed: settings.seed, atmosphere: merged.atmosphere,
+        sentPrompt: merged.prompt + (merged.negativePrompt ? `\n\n[负面]\n${merged.negativePrompt}` : '')
     };
 }
 
