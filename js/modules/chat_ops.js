@@ -2,6 +2,36 @@
 
 let currentMultiSelectMode = 'delete'; // 'delete' or 'capture'
 
+function messageCopyText(message) {
+    let text = String(message.content || '');
+    if (!text && Array.isArray(message.parts)) text = message.parts.filter(p => p && p.type === 'text').map(p => p.text || '').join('\n');
+    text = text.replace(/\[[^\[\]]*?的(?:消息|语音|声音)[：:]([\s\S]*?)\]/g, '$1');
+    const whole = text.trim().match(/^\[[^\[\]]*?[：:]([\s\S]*)\]$/);
+    if (whole) text = whole[1];
+    return text.trim();
+}
+
+async function copyMessageText(message) {
+    const text = messageCopyText(message);
+    if (!text) { showToast('这条消息没有可复制的文字'); return; }
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch (e) {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.cssText = 'position:fixed;top:-1000px;opacity:0;';
+        document.body.appendChild(area);
+        area.select();
+        area.setSelectionRange(0, text.length);
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) {}
+        area.remove();
+        if (!ok) { showToast('复制失败'); return; }
+    }
+    showToast('已复制');
+}
+
 function handleMessageLongPress(messageWrapper, x, y) {
     if (isInMultiSelectMode) return;
     const messageId = messageWrapper.dataset.id;
@@ -112,6 +142,7 @@ function handleMessageLongPress(messageWrapper, x, y) {
     }
 
     if (!isInvisibleMessage) {
+        menuItems.push({label: '复制', action: () => copyMessageText(message)});
         menuItems.push({label: '收藏', action: () => { if (typeof addMessageToFavorites === 'function') addMessageToFavorites(messageId); }});
     }
 
@@ -123,19 +154,6 @@ function handleMessageLongPress(messageWrapper, x, y) {
             renderMessages(false, true); 
         }
     });
-
-    if (currentChatType === 'private') {
-        menuItems.push({
-            label: '插入节点',
-            action: () => {
-                // 优化：使用自定义弹窗代替原生 confirm
-                const position = confirm('点击“确定”在此消息之后插入，点击“取消”在此消息之前插入') ? 'after' : 'before';
-                if (typeof NodeSystem !== 'undefined') {
-                    NodeSystem.insertNodeBoundary(messageId, position);
-                }
-            }
-        });
-    }
 
     // 下载语音：检查消息对应的角色/用户配置，并保留当前聊天语音开关
     if (!isWithdrawn && !isInvisibleMessage &&
