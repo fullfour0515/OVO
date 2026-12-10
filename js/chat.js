@@ -748,6 +748,22 @@ function setupChatRoom() {
     if (typeof setupLocationSystem === 'function') setupLocationSystem();
 }
 
+// 别的聊天加起来的未读数，写在聊天页返回键的 data-unread 上（主题可以显示成 iMessage 那样的数字）
+function refreshChatHeaderUnread() {
+    const back = document.querySelector('#chat-room-header-default .back-btn');
+    if (!back || typeof db === 'undefined') return;
+    let total = 0;
+    [...(db.characters || []), ...(db.groups || [])].forEach(c => {
+        if (c && c.id !== currentChatId) total += Number(c.unreadCount) || 0;
+    });
+    const text = total > 99 ? '99+' : total > 0 ? String(total) : '';
+    if (back.dataset.unread !== text) back.dataset.unread = text;
+}
+setInterval(() => {
+    const screen = document.getElementById('chat-room-screen');
+    if (screen && screen.classList.contains('active') && document.visibilityState === 'visible') refreshChatHeaderUnread();
+}, 3000);
+
 function openChatRoom(chatId, type) {
     const chat = (type === 'private') ? db.characters.find(c => c.id === chatId) : db.groups.find(g => g.id === chatId);
     if (!chat) return;
@@ -782,6 +798,9 @@ function openChatRoom(chatId, type) {
     }
     getReplyBtn.style.display = 'inline-flex';
     chatRoomScreen.style.backgroundImage = chat.chatBg ? `url(${chat.chatBg})` : (db.globalChatWallpaper ? `url(${db.globalChatWallpaper})` : 'none');
+    // 给对话框美化用：顶栏头像 var(--chat-header-avatar)，返回键上的未读数 attr(data-unread)
+    chatRoomScreen.style.setProperty('--chat-header-avatar', chat.avatar ? `url("${String(chat.avatar).replace(/"/g, '%22')}")` : 'none');
+    if (typeof refreshChatHeaderUnread === 'function') refreshChatHeaderUnread();
     const hasActiveReply = !!(window.ReplyResilience && window.ReplyResilience.hasActive(chatId, type));
     if (hasActiveReply) {
         const typingName = type === 'private' ? (chat.remarkName || chat.realName || chat.name) : chat.name;
