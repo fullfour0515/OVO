@@ -231,6 +231,17 @@
     // Anthropic prompt caching: one breakpoint at the end of the system prompt and one at the end of
     // the last chat-history block. Injected triggers and prefills after that point change every turn,
     // so they stay outside the cached prefix.
+    // 一起听的歌词每次请求都不一样，挂在最后一条用户消息末尾。断点要打在它前面，
+    // 不然这次写进缓存的那段带着歌词，下次同一条消息没歌词了，就永远对不上、命中 0。
+    const VOLATILE_MARK = '\n\n<listening_together>';
+    function markedParts(part, marker) {
+        if (part && part.type === 'text' && typeof part.text === 'string') {
+            const at = part.text.indexOf(VOLATILE_MARK);
+            if (at > 0) return [{ ...part, text: part.text.slice(0, at), cache_control: marker }, { type: 'text', text: part.text.slice(at) }];
+        }
+        return [{ ...part, cache_control: marker }];
+    }
+
     function applyAnthropicBreakpoints(body, historyMark) {
         if (!enabled() || !body || typeof body !== 'object') return body;
         if (JSON.stringify(body).includes('"cache_control"')) return body;
@@ -251,7 +262,7 @@
         if (!Array.isArray(target.content)) return body;
         const index = Math.min(historyMark.part, target.content.length - 1);
         const part = target.content[index];
-        if (part && typeof part === 'object' && !(part.type === 'text' && !part.text)) part.cache_control = marker;
+        if (part && typeof part === 'object' && !(part.type === 'text' && !part.text)) target.content.splice(index, 1, ...markedParts(part, marker));
         return body;
     }
 
@@ -266,13 +277,13 @@
         if (!message) return message;
         if (typeof message.content === 'string') {
             if (!message.content) return message;
-            return { ...message, content: [{ type: 'text', text: message.content, cache_control: marker }] };
+            return { ...message, content: markedParts({ type: 'text', text: message.content }, marker) };
         }
         if (!Array.isArray(message.content) || !message.content.length) return message;
         const content = message.content.slice();
         const last = content[content.length - 1];
         if (!last || typeof last !== 'object') return message;
-        content[content.length - 1] = { ...last, cache_control: marker };
+        content.splice(content.length - 1, 1, ...markedParts(last, marker));
         return { ...message, content };
     }
 

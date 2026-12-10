@@ -241,7 +241,8 @@
             blocks.push(phone);
         }
         blocks.push(buildThemeContext(character));
-        if (window.OvoMusicTogether) blocks.push(window.OvoMusicTogether.prompt(character) || '');
+        // 缓存友好模式开着时，一起听改由 OvoCacheMode.suffixFor 挂到最后一条用户消息后面，不进系统提示词。
+        if (window.OvoMusicTogether && !(window.OvoCacheMode && window.OvoCacheMode.enabled())) blocks.push(window.OvoMusicTogether.prompt(character) || '');
         return blocks.filter(Boolean).join('\n\n');
     }
 
