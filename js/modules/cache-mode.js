@@ -152,11 +152,36 @@
         return items;
     }
 
+    // 和计数板一样数：一个气泡不算一轮，同一边连着发的算一轮，你发一轮、他回一轮
+    function turnsFromStart(chat) {
+        const index = contextStartIndex(chat);
+        if (index < 0) return null;
+        let turns = 0, side = '', count = 0;
+        chat.history.slice(index).forEach(m => {
+            if (!m || m.isMomentsActivity || m.isUserNicknameNotice || m.isThinking || (m.role !== 'user' && m.role !== 'assistant')) return;
+            count++;
+            if (m.role !== side) { turns++; side = m.role; }
+        });
+        return { turns, count };
+    }
+
     function dividerFor(chat, msg) {
         if (!chat || !msg || !chat.contextStart || startMessageId(chat) !== msg.id) return null;
         const el = document.createElement('div');
         el.className = 'message-wrapper system-notification ovo-context-start';
-        el.innerHTML = '<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">—— 上下文从这里开始 ——</div>';
+        el.innerHTML = '<div class="system-notification-bubble" role="button" tabindex="0" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px; cursor: pointer;">—— 上下文从这里开始 ——</div>';
+        const bubble = el.firstChild;
+        let timer = 0;
+        const show = event => {
+            event.stopPropagation();
+            const r = turnsFromStart(chat);
+            if (!r) return;
+            bubble.textContent = `—— 上下文从这里开始 · 留了 ${r.turns} 轮（${r.count} 条） ——`;
+            clearTimeout(timer);
+            timer = setTimeout(() => { bubble.textContent = '—— 上下文从这里开始 ——'; }, 4000);
+        };
+        bubble.addEventListener('click', show);
+        bubble.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); show(event); } });
         return el;
     }
 
@@ -391,5 +416,5 @@
         return report;
     }
 
-    window.OvoCacheMode = { enabled, longTtl, cacheMarker, markTail, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
+    window.OvoCacheMode = { enabled, longTtl, cacheMarker, markTail, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, turnsFromStart, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
 })();
