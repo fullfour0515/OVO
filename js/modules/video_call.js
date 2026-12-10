@@ -1399,11 +1399,14 @@ const VideoCallModule = {
         
         // 绑定长按事件
         let pressTimer;
+        let longPressed = false;
         const startPress = (e) => {
             // 忽略多点触控
             if (e.touches && e.touches.length > 1) return;
+            longPressed = false;
             
             pressTimer = setTimeout(() => {
+                longPressed = true;
                 if (typeof navigator.vibrate === 'function') navigator.vibrate(50);
                 const clientX = e.touches ? e.touches[0].clientX : e.clientX;
                 const clientY = e.touches ? e.touches[0].clientY : e.clientY;
@@ -1414,13 +1417,24 @@ const VideoCallModule = {
         const cancelPress = () => {
             if (pressTimer) clearTimeout(pressTimer);
         };
+        // 长按弹出菜单后松手，不再当成点击去播放这句
+        const endPress = (e) => {
+            cancelPress();
+            if (longPressed && e.cancelable) e.preventDefault();
+        };
+        msgDiv.addEventListener('click', (e) => {
+            if (!longPressed) return;
+            longPressed = false;
+            e.preventDefault();
+            e.stopPropagation();
+        }, true);
 
         msgDiv.addEventListener('mousedown', startPress);
         msgDiv.addEventListener('touchstart', startPress, { passive: true });
         
         msgDiv.addEventListener('mouseup', cancelPress);
         msgDiv.addEventListener('mouseleave', cancelPress);
-        msgDiv.addEventListener('touchend', cancelPress);
+        msgDiv.addEventListener('touchend', endPress);
         msgDiv.addEventListener('touchmove', cancelPress);
 
         container.appendChild(msgDiv);
