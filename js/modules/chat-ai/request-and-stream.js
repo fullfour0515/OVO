@@ -1124,6 +1124,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 // 工具回合不走流式：每轮的思考、token 记下来，最后拼回这一轮回复
                 const toolTokenRecords = [];
                 const toolReasoning = [];
+                const toolRoundTexts = []; // 每轮带工具调用时写的正文：手写 <thinking> 会写在这里，最后只留最终轮正文，所以单独收
                 const toolProtocol = typeof resolveApiProtocol === 'function' ? resolveApiProtocol(apiConfig) : (apiConfig.apiProtocol || (provider === 'gemini' ? 'gemini' : 'openai_chat'));
                 const toolThinking = requestBody.__ovoThinking;
                 const toolBaseLength = initialMessages.length;
@@ -1255,6 +1256,14 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         if (extractedTool && extractedTool.reasoning && extractedTool.reasoning.trim()) toolReasoning.push(extractedTool.reasoning.trim());
                     } catch (error) { console.warn('[MCP] reasoning extract failed', error); }
                     touchReplyProgress();
+                    try {
+                        const roundText = provider === 'gemini'
+                            ? (payload.candidates?.[0]?.content?.parts || []).filter(part => part && part.text && !part.thought).map(part => part.text).join('')
+                            : toolHeaders
+                                ? (Array.isArray(payload.content) ? payload.content : []).filter(block => block && block.type === 'text').map(block => block.text || '').join('')
+                                : (typeof payload.choices?.[0]?.message?.content === 'string' ? payload.choices[0].message.content : '');
+                        toolRoundTexts.push(roundText || '');
+                    } catch (_) { toolRoundTexts.push(''); }
                     if (provider === 'gemini') {
                         const assistantMessage = payload.candidates?.[0]?.content || { role: 'model', parts: [] };
                         const parts = assistantMessage.parts || [];
@@ -1287,6 +1296,17 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     };
                 };
                 let mcpResponse = await window.McpChatOrchestrator.run({ chat, messages: initialMessages, signal, send: sendToolAwareRequest });
+                // 手写思维链：调工具那几轮写的 <thinking> 也收回来，不然最后的回复里没有，小苹果就没了
+                if (mcpResponse && !/<(thinking|think)>/i.test(mcpResponse)) {
+                    const tagged = [];
+                    toolRoundTexts.slice(0, -1).forEach(text => {
+                        const source = String(text || '');
+                        const re = /<(thinking|think)>([\s\S]*?)(?:<\/\1>|$)/gi;
+                        let m;
+                        while ((m = re.exec(source)) !== null) { if (m[2].trim()) tagged.push(m[2].trim()); }
+                    });
+                    if (tagged.length) toolReasoning.push(...tagged);
+                }
                 if (toolReasoning.length && mcpResponse && !/<(thinking|think)>/i.test(mcpResponse)) {
                     const reasoning = toolReasoning.join('\n\n');
                     chat._lastNativeReasoning = reasoning;
