@@ -36,10 +36,18 @@
         return out;
     }
 
-    // 拼最终发给生图的提示词。subject 是 ovo_subject 标记：self/both 表示他在画面里。
+    // 他没写出镜标记时，从描述里猜画面里有没有他：自拍、男人/男生、他自己这些就算有。
+    const SELF_HINT = /自拍|男人|男生|男性|男孩|少年|他自己|我自己|我的脸|selfie|\b(?:man|men|boy|guy|male|himself|he|his|him)\b/i;
+    function guessSubject(prompt) {
+        return SELF_HINT.test(String(prompt || '')) ? 'self' : 'other';
+    }
+
+    // 拼最终发给生图的提示词。subject 是 ovo_subject 标记：self/both 表示他在画面里；
+    // 传 null 表示他没写标记，按描述猜。
     function apply(character, prompt, subject) {
         const kit = kitOf(character);
         if (!kit.always && !kit.face && !kit.names) return prompt;
+        if (subject == null) subject = guessSubject(prompt);
         const body = replaceNames(prompt, kit.names);
         const parts = [];
         if (kit.always) parts.push(kit.always);
@@ -63,7 +71,7 @@
         return !!kitOf(character).face;
     }
 
-    window.OvoImagePromptKit = { kitOf, parseNames, replaceNames, apply, instruction, needsSubjectMarker };
+    window.OvoImagePromptKit = { kitOf, parseNames, replaceNames, apply, guessSubject, instruction, needsSubjectMarker };
 
     // ---------- 角色设置页里的三个框 ----------
     const FIELDS = [

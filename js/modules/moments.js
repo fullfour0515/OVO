@@ -1535,7 +1535,7 @@
             if (item.type === 'image') {
                 const kitCharacter = findCharacter(post.authorId);
                 const basePrompt = item.prompt || post.text;
-                const result = await generateImageDispatch(window.OvoImagePromptKit && kitCharacter ? window.OvoImagePromptKit.apply(kitCharacter, basePrompt, item.imageSubject) : basePrompt, null, imageContext);
+                const result = await generateImageDispatch(window.OvoImagePromptKit && kitCharacter ? window.OvoImagePromptKit.apply(kitCharacter, basePrompt, item.imageSubject || null) : basePrompt, null, imageContext);
                 if (!result?.imageUrl) throw new Error('生图接口没有返回图片');
                 const blob = await fetch(result.imageUrl).then(response => response.blob());
                 item.data = typeof compressImage === 'function' ? await compressImage(blob, { quality: 0.83, maxWidth: 1440, maxHeight: 1440 }) : await fileToDataUrl(blob);
