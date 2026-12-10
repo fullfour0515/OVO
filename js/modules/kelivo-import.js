@@ -88,6 +88,45 @@
         return items;
     }
 
+    // 几十 MB 的导出一口气解析会把页面卡住，分段解析，每段之间让一下界面好更新进度
+    async function parseKelivoAsync(raw, onProgress) {
+        const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
+        const items = [];
+        let cur = null;
+        const flush = () => {
+            if (!cur) return;
+            while (cur.lines.length && !cur.lines[cur.lines.length - 1].trim()) cur.lines.pop();
+            if (cur.lines.length && /^-{3,}\s*$/.test(cur.lines[cur.lines.length - 1].trim())) cur.lines.pop();
+            const { text, thinking } = splitBody(cur.lines);
+            if (text || thinking) items.push({ time: cur.time, role: cur.role, text, thinking });
+            cur = null;
+        };
+        const step = 20000;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const h = headerOf(line.trim());
+            if (h) { flush(); cur = { ...h, lines: [] }; }
+            else if (cur) cur.lines.push(line);
+            if (i % step === step - 1) {
+                onProgress && onProgress(i / lines.length, items.length);
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+        }
+        flush();
+        onProgress && onProgress(1, items.length);
+        return items;
+    }
+
+    function readFileWithProgress(file, onProgress) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(reader.error || new Error('读取失败'));
+            reader.readAsText(file);
+        });
+    }
+
     function splitBubbles(text, mode) {
         if (mode === 'none') return [text];
         const parts = mode === 'para' ? text.split(/\n\s*\n/) : text.split('\n');
@@ -218,7 +257,40 @@
         okBtn.style.flex = '1'; cancelBtn.style.flex = '1';
         actions.append(okBtn, cancelBtn);
 
-        win.append(title, hint, fileBtn, fileInput, area, options, actions);
+        const progress = el('div');
+        progress.style.cssText = 'display:none;margin-top:10px;';
+        const progressLabel = el('div');
+        progressLabel.style.cssText = 'font-size:12px;color:#666;margin-bottom:4px;display:flex;justify-content:space-between;gap:8px;';
+        const progressText = el('span'), progressPct = el('span');
+        progressLabel.append(progressText, progressPct);
+        const progressTrack = el('div');
+        progressTrack.style.cssText = 'height:8px;border-radius:4px;background:#f0f0f0;overflow:hidden;';
+        const progressFill = el('div');
+        progressFill.style.cssText = 'height:100%;width:0;background:#7aa7ff;border-radius:4px;transition:width .15s;';
+        progressTrack.appendChild(progressFill);
+        progress.append(progressLabel, progressTrack);
+        let progressTimer = null;
+        const showProgress = (text, ratio) => {
+            progress.style.display = 'block';
+            clearInterval(progressTimer); progressTimer = null;
+            progressText.textContent = text;
+            if (ratio == null) {
+                // 存进手机数据库这一步没法知道进度，显示已经等了多久
+                const started = Date.now();
+                progressFill.style.width = '100%';
+                progressFill.style.opacity = '.45';
+                progressPct.textContent = '0s';
+                progressTimer = setInterval(() => { progressPct.textContent = Math.round((Date.now() - started) / 1000) + 's'; }, 500);
+            } else {
+                progressFill.style.opacity = '1';
+                progressFill.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
+                progressPct.textContent = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
+            }
+        };
+        const hideProgress = () => { clearInterval(progressTimer); progressTimer = null; progress.style.display = 'none'; };
+        const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+
+        win.append(title, hint, fileBtn, fileInput, area, options, progress, actions);
         document.body.appendChild(overlay);
 
         // 大段内容不放进输入框：手机上几 MB 文字塞进 textarea 会直接卡死，只留在内存里，框里显示开头一小段
@@ -236,8 +308,8 @@
             summary.textContent = '';
             options.style.display = 'none';
             okBtn.disabled = true;
-            setTimeout(() => {
-                refresh();
+            setTimeout(async () => {
+                await refresh();
                 area.value = area.value.replace('正在识别……', items.length ? `认出 ${items.length} 条` : '没认出格式');
             }, 50);
         };
@@ -256,9 +328,12 @@
             e.preventDefault();
             setRaw(t, '粘贴');
         });
-        const refresh = () => {
+        const refresh = async () => {
             if (!area.readOnly) rawText = area.value;
-            items = parseKelivo(rawText);
+            if (rawText.length > 200000) {
+                items = await parseKelivoAsync(rawText, (ratio, count) => showProgress(`正在识别… 已认出 ${count} 条`, ratio));
+                hideProgress();
+            } else items = parseKelivo(rawText);
             if (!items.length) {
                 options.style.display = 'none';
                 okBtn.disabled = true;
@@ -289,7 +364,16 @@
         fileInput.addEventListener('change', async () => {
             const f = fileInput.files && fileInput.files[0];
             if (!f) return;
-            setRaw(await f.text(), '读取文件');
+            let text;
+            try {
+                text = await readFileWithProgress(f, ratio => showProgress(`正在读取文件（${(f.size / 1048576).toFixed(1)} MB）`, ratio));
+            } catch (error) {
+                hideProgress();
+                showToast('文件读取失败：' + (error && error.message || error));
+                return;
+            }
+            hideProgress();
+            setRaw(text, '读取文件');
             fileInput.value = '';
         });
         let timer;
@@ -299,25 +383,50 @@
         okBtn.addEventListener('click', async () => {
             const target = (db.characters || []).find(c => c.id === chat.id);
             if (!target || !items.length) return;
+            okBtn.disabled = true;
+            cancelBtn.disabled = true;
+            showProgress('正在整理成气泡…', 0);
+            await pause();
             const { messages, skipped } = buildMessages(target, items, {
                 myRole: meSelect.value,
                 split: splitSelect.value,
                 thinking: thinkBox.checked
             });
-            if (!messages.length) { showToast(skipped ? '这些消息之前已经导入过了' : '没有可导入的消息'); return; }
-            if (!Array.isArray(target.history)) target.history = [];
-            if (posSelect.value === 'start') target.history.unshift(...messages);
-            else target.history.push(...messages);
-            okBtn.disabled = true;
-            try {
-                if (typeof saveCharacter === 'function') await saveCharacter(target.id);
-                else if (typeof saveCurrentChat === 'function') await saveCurrentChat();
-            } catch (e) {
-                console.error('Kelivo 导入保存失败', e);
-                showToast('保存失败：' + (e && e.message || e));
-                okBtn.disabled = false;
+            if (!messages.length) {
+                hideProgress(); okBtn.disabled = false; cancelBtn.disabled = false;
+                showToast(skipped ? '这些消息之前已经导入过了' : '没有可导入的消息');
                 return;
             }
+            if (!Array.isArray(target.history)) target.history = [];
+            const before = target.history.slice();
+            // 几万个气泡不能一次用 push(...) 展开，手机浏览器会报参数过多，分批放进去
+            const merged = posSelect.value === 'start' ? messages.concat(before) : before.concat(messages);
+            target.history.length = 0;
+            const chunk = 5000;
+            for (let i = 0; i < merged.length; i += chunk) {
+                const part = merged.slice(i, i + chunk);
+                for (let j = 0; j < part.length; j++) target.history.push(part[j]);
+                showProgress(`正在放进聊天记录… ${Math.min(i + chunk, merged.length)} / ${merged.length}`, Math.min(1, (i + chunk) / merged.length));
+                await pause();
+            }
+            showProgress(`正在存进手机（${messages.length} 个气泡，大文件要等一会儿，别切走）`, null);
+            await pause();
+            let saved = false;
+            try {
+                if (typeof saveCharacter === 'function') saved = await saveCharacter(target.id);
+                else if (typeof saveCurrentChat === 'function') { await saveCurrentChat(); saved = true; }
+            } catch (e) {
+                console.error('Kelivo 导入保存失败', e);
+            }
+            if (saved === false) {
+                target.history.length = 0;
+                for (let i = 0; i < before.length; i++) target.history.push(before[i]);
+                hideProgress();
+                showToast('保存失败，已经撤回这次导入，原来的记录没动');
+                okBtn.disabled = false; cancelBtn.disabled = false;
+                return;
+            }
+            hideProgress();
             overlay.remove();
             if (typeof currentPage !== 'undefined') currentPage = 1;
             if (typeof renderMessages === 'function' && currentChatId === target.id) renderMessages(false, true);
@@ -343,7 +452,7 @@
         return true;
     }
 
-    window.OvoKelivoImport = { parse: parseKelivo, build: buildMessages, open: openDialog };
+    window.OvoKelivoImport = { parse: parseKelivo, parseAsync: parseKelivoAsync, build: buildMessages, open: openDialog };
 
     if (typeof document !== 'undefined') {
         const tryInject = () => {
