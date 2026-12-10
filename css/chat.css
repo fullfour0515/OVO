@@ -3097,3 +3097,8 @@
 .bilingual-translation { display: block; margin-top: 4px; color: #777; font-size: min(.9em, 14px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bilingual-translation[hidden] { display: none; }
 .bilingual-content[data-bilingual-display="inline"] .bilingual-translation:not([hidden]) { display: inline; margin: 0; font-size: inherit; }
+
+/* 长记录滚动：离屏幕远的旧气泡跳过排版和绘制（高度由脚本先量好） */
+#message-area > .message-wrapper.ovo-lazy-paint {
+    content-visibility: auto;
+}

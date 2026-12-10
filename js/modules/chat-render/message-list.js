@@ -238,6 +238,7 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
         loadNewerButton.textContent = '加载更新的消息';
         messageArea.appendChild(loadNewerButton);
     }
+    requestAnimationFrame(ovoLazyPaintOldBubbles);
     if (forceScrollToBottom) {
         setTimeout(() => {
             messageArea.scrollTop = messageArea.scrollHeight;
@@ -251,6 +252,25 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
             messageArea.style.scrollBehavior = '';
         }, 0);
     }
+}
+
+// 往上翻得多了气泡上千个，手机滚动会卡。离屏幕远的旧气泡交给浏览器跳过排版和绘制，
+// 先量好每个气泡的真实高度写进去，跳过时高度不变，滚动条不会跳。最新 30 条不动，正在回复的气泡不受影响。
+function ovoLazyPaintOldBubbles() {
+    if (!messageArea || !(window.CSS && CSS.supports && CSS.supports('content-visibility', 'auto'))) return;
+    const wrappers = Array.from(messageArea.children).filter(el => el.classList.contains('message-wrapper'));
+    const keepLive = 30;
+    wrappers.forEach((el, i) => {
+        if (i >= wrappers.length - keepLive) {
+            if (el.classList.contains('ovo-lazy-paint')) { el.classList.remove('ovo-lazy-paint'); el.style.containIntrinsicSize = ''; }
+            return;
+        }
+        if (el.classList.contains('ovo-lazy-paint')) return;
+        const height = el.getBoundingClientRect().height;
+        if (!height) return;
+        el.style.containIntrinsicSize = `auto ${Math.ceil(height)}px`;
+        el.classList.add('ovo-lazy-paint');
+    });
 }
 
 function loadMoreMessages() {
