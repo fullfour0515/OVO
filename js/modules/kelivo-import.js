@@ -168,7 +168,8 @@
         if (!chat) { showToast('请在私聊窗口的设置里使用'); return; }
 
         const overlay = el('div');
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;';
+        // 比统一选择层（30020）低一点，不然点下拉框弹出的选择层会被这个弹窗挡住
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:30010;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;';
         const win = el('div');
         win.style.cssText = 'background:#fff;color:#333;border-radius:16px;padding:16px;width:min(92vw,380px);max-height:86vh;overflow:auto;box-sizing:border-box;font-size:14px;';
         overlay.appendChild(win);
@@ -271,6 +272,8 @@
             const guess = roles.find(r => r === prev)
                 || roles.find(r => r === chat.myName)
                 || roles.find(r => /^(用户|我|User|You)$/i.test(r))
+                // 带思考的是模型那边，从来没带过思考的那个名字就是我
+                || (roles.length === 2 ? roles.find(r => items.some(i => i.role !== r && i.thinking) && !items.some(i => i.role === r && i.thinking)) : null)
                 || roles.find(r => r !== (chat.realName || chat.name) && r !== chat.remarkName)
                 || roles[0];
             meSelect.value = guess;
