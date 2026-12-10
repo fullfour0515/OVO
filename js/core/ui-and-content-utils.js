@@ -1117,19 +1117,32 @@ function wrapSystemMessageForCompat(content) {
     return text ? `[System Instruction]\n${text}` : '[System Instruction]';
 }
 
+// 缓存友好模式下，聊天记录和后面临时塞的东西（思维链指令、[incipere] 等）不并成一条：
+// 并了的话这条消息这一轮末尾带着指令，下一轮指令没了，缓存就从这里断，前面全部重算。
+function compatCacheBoundary(prev, msg) {
+    const cacheMode = window.OvoCacheMode;
+    if (!cacheMode || typeof cacheMode.isHistory !== 'function') return false;
+    try { if (!cacheMode.enabled()) return false; } catch (error) { return false; }
+    return cacheMode.isHistory(prev) !== cacheMode.isHistory(msg);
+}
+
 function mergeAdjacentCompatMessages(messages) {
     const merged = [];
+    const cacheMode = window.OvoCacheMode;
     messages.forEach(msg => {
         if (!msg) return;
         const prev = merged[merged.length - 1];
         const canMerge = prev &&
             prev.role === msg.role &&
             typeof prev.content === 'string' &&
-            typeof msg.content === 'string';
+            typeof msg.content === 'string' &&
+            !compatCacheBoundary(prev, msg);
         if (canMerge) {
             prev.content += `\n\n${msg.content}`;
         } else {
-            merged.push({ ...msg });
+            const copy = { ...msg };
+            if (cacheMode && typeof cacheMode.isHistory === 'function' && cacheMode.isHistory(msg)) cacheMode.markHistory(copy);
+            merged.push(copy);
         }
     });
     return merged;
@@ -1154,11 +1167,14 @@ function normalizeMessagesForProvider(messages, provider) {
             }
         }
 
-        return {
+        const copy = {
             ...msg,
             role: nextRole,
             content: nextContent
         };
+        // 复制出来的新对象也要记得是聊天记录，缓存断点靠这个找位置
+        if (window.OvoCacheMode && typeof window.OvoCacheMode.isHistory === 'function' && window.OvoCacheMode.isHistory(msg)) window.OvoCacheMode.markHistory(copy);
+        return copy;
     }).filter(Boolean);
 
     return provider === 'claude' ? mergeAdjacentCompatMessages(mapped) : mapped;

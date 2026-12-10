@@ -310,7 +310,10 @@
         if (!enabled() || !/claude|anthropic|opus|sonnet|haiku/i.test(String(model || ''))) return messages;
         if (!Array.isArray(messages) || JSON.stringify(messages).includes('"cache_control"')) return messages;
         const list = messages.slice();
-        if (list[0] && list[0].role === 'system') list[0] = markPart(list[0]);
+        // provider 是 claude 时系统提示词已经被改成以 [System Instruction] 开头的 user 消息，照样给它打断点
+        const first = list[0];
+        const wrappedSystem = first && first.role === 'user' && !isHistory(first) && typeof first.content === 'string' && first.content.startsWith('[System Instruction]');
+        if (first && (first.role === 'system' || wrappedSystem)) list[0] = markPart(first);
         [...new Set(historyIndexes || [])].filter(i => i > 0 && list[i]).slice(-2).forEach(i => { list[i] = markPart(list[i]); });
         return list;
     }
