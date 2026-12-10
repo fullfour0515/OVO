@@ -61,6 +61,11 @@ function formatPeekContentForPrompt(entry) {
                 text = c.thoughts.map(t => trunc(t.content || t.text)).join('；');
             }
             break;
+        case 'diary':
+            if (c.entries && Array.isArray(c.entries)) {
+                text = c.entries.slice(-2).map(d => `《${d.title || '无题'}》${trunc(d.content)}`).join('；');
+            }
+            break;
         default:
             text = trunc(JSON.stringify(c));
     }

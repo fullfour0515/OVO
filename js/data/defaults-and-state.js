@@ -106,7 +106,8 @@ const peekScreenApps = {
     'steps': { name: '步数', url: 'https://i.postimg.cc/5NndFrq6/export202509181824532800.png' },
     'unlock': { name: 'unlock！', url: 'https://i.postimg.cc/28zNyYWs/export202509221542593320.png' },
     'wallet': { name: '钱包', url: 'https://i.postimg.cc/NjRxBZXV/20260228-062729.webp' },
-    'timeThoughts': { name: '时光想说', url: 'https://i.postimg.cc/FRpWm8MK/20260228-062619.webp' }
+    'timeThoughts': { name: '时光想说', url: 'https://i.postimg.cc/FRpWm8MK/20260228-062619.webp' },
+    'diary': { name: '日记', url: "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f6d9df'/%3E%3Crect x='17' y='12' width='32' height='40' rx='4' fill='%23e58fa2'/%3E%3Crect x='21' y='12' width='3' height='40' fill='%23c96f84'/%3E%3Crect x='28' y='21' width='16' height='3' rx='1.5' fill='%23fff'/%3E%3Crect x='28' y='28' width='12' height='3' rx='1.5' fill='%23fff'/%3E%3Cpath d='M41 12h5v14l-2.5-2-2.5 2z' fill='%23fff7c8'/%3E%3C/svg%3E" }
 };
 
 const DEFAULT_COT_PRESETS = [

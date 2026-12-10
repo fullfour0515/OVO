@@ -1829,3 +1829,22 @@ body.night-mode-active .peek-memory-sheet { --peek-paper: #24272b; --peek-soft: 
 body.night-mode-active .peek-clear-order-option {
     color: #ddd;
 }
+
+/* 查手机 · 日记 */
+#peek-diary-screen .content { padding: 16px; }
+#peek-diary-screen .diary-delete-btn { font-size: 15px; color: #d0546e; background: none; border: 0; }
+.diary-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.diary-item { background: #fffaf3; border: 1px solid #f0e4d6; border-radius: 10px; padding: 14px 16px; cursor: pointer; }
+.diary-item-title { margin: 0 0 6px; font-size: calc(16px * var(--app-font-scale, 1)); font-weight: 600; color: #4a3b33; }
+.diary-item-preview { margin: 0; font-size: calc(14px * var(--app-font-scale, 1)); color: #8a7a6e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diary-page { background: #fffaf3; border: 1px solid #f0e4d6; border-radius: 10px; padding: 22px 20px;
+    background-image: repeating-linear-gradient(transparent, transparent 31px, #f1e3d3 31px, #f1e3d3 32px); }
+.diary-page-title { margin: 0 0 14px; font-size: calc(17px * var(--app-font-scale, 1)); color: #4a3b33; }
+.diary-page-body { font-size: calc(15px * var(--app-font-scale, 1)); line-height: 32px; color: #3f332c; word-break: break-word; }
+.diary-page-body .diary-h { background: linear-gradient(transparent 45%, #ffe680 45%); }
+.diary-page-body .diary-u { text-decoration: underline; text-decoration-color: #f29bb0; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.diary-page-body .diary-e { color: #e0507a; font-weight: 600; }
+.diary-page-body .diary-w { font-family: "Kaiti SC", "STKaiti", "KaiTi", cursive; font-size: 1.08em; color: #5b4a6e; }
+.diary-page-body .diary-m { font-family: "Kaiti SC", "STKaiti", "KaiTi", cursive; display: inline-block; transform: rotate(-2deg); letter-spacing: 1px; color: #6b4f4f; }
+.diary-page-body .diary-black { background: #2b2b2b; color: #2b2b2b; border-radius: 2px; padding: 0 2px; }
+.diary-page-body s { color: #a08f84; }

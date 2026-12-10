@@ -35,8 +35,15 @@ function renderPeekScreen() {
             <img src="${iconUrl}" alt="${iconData.name}" class="icon-img">
             <span class="app-name">${iconData.name}</span>
         `;
-        iconEl.addEventListener('click', (e) => {
+        iconEl.addEventListener('click', async (e) => {
             e.preventDefault();
+            // 没生成过的 app 先问一句，只有点了「确定」才花一次调用
+            const owner = db.characters.find(c => c.id === currentChatId);
+            if (owner && !owner.peekData?.[id] && !generatingPeekApps.has(id)) {
+                const message = `「${iconData.name}」还没有内容，现在生成吗？`;
+                const ok = typeof customConfirm === 'function' ? await customConfirm(message, '查手机') : confirm(message);
+                if (!ok) return;
+            }
             generateAndRenderPeekContent(id);
         });
         appGrid.appendChild(iconEl);
@@ -602,4 +609,77 @@ function extractTransfersFromHistory(history, realName, myName) {
         }
     }
     return { income, expense };
+}
+
+
+// --- 日记 ---
+function peekDiaryMarkup(text) {
+    let html = peekEscapeHtml(String(text || ''));
+    const spans = { h: 'diary-h', u: 'diary-u', e: 'diary-e', w: 'diary-w', m: 'diary-m' };
+    html = html.replace(/!([huewm])\{([^{}]*)\}/g, (all, kind, inner) => spans[kind] ? `<span class="${spans[kind]}">${inner}</span>` : all);
+    html = html.replace(/\|\|([^|\n]+?)\|\|/g, '<span class="diary-black">$1</span>');
+    html = html.replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>');
+    html = html.replace(/~~([^~\n]+?)~~/g, '<s>$1</s>');
+    return html.replace(/\\n|\n/g, '<br>');
+}
+
+function ensurePeekDiaryScreen() {
+    let screen = document.getElementById('peek-diary-screen');
+    if (screen) return screen;
+    screen = document.createElement('div');
+    screen.id = 'peek-diary-screen';
+    screen.className = 'screen';
+    const sibling = document.getElementById('peek-drafts-screen');
+    (sibling?.parentNode || document.body).insertBefore(screen, sibling ? sibling.nextSibling : null);
+    return screen;
+}
+
+function renderPeekDiary(data, openId = null) {
+    const screen = ensurePeekDiaryScreen();
+    const entries = Array.isArray(data?.entries) ? data.entries : [];
+    const refreshIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="22" height="22"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"></path></svg>';
+    const open = openId ? entries.find(entry => entry.id === openId) : null;
+    if (open) {
+        screen.innerHTML = `
+            <header class="app-header">
+                <button class="back-btn diary-back-btn" type="button" data-target="peek-diary-screen">‹</button>
+                <div class="title-container"><h1 class="title">${peekEscapeHtml(open.title)}</h1></div>
+                <button class="action-btn diary-delete-btn" type="button" aria-label="删除这篇">删除</button>
+            </header>
+            <main class="content"><article class="diary-page">
+                <h2 class="diary-page-title">${peekEscapeHtml(open.title)}</h2>
+                <div class="diary-page-body">${peekDiaryMarkup(open.content)}</div>
+            </article></main>`;
+        screen.querySelector('.diary-back-btn').addEventListener('click', () => renderPeekDiary(data));
+        screen.querySelector('.diary-delete-btn').addEventListener('click', async () => {
+            const ok = typeof customConfirm === 'function' ? await customConfirm('删除这篇日记？', '日记') : confirm('删除这篇日记？');
+            if (!ok) return;
+            const char = db.characters.find(c => c.id === currentChatId);
+            if (!char?.peekData?.diary) return;
+            char.peekData.diary = { ...char.peekData.diary, entries: char.peekData.diary.entries.filter(entry => entry.id !== open.id) };
+            await saveCharacter(char.id);
+            renderPeekDiary(char.peekData.diary);
+        });
+        return;
+    }
+    const busy = typeof generatingPeekApps !== 'undefined' && generatingPeekApps.has('diary');
+    const list = entries.length
+        ? entries.slice().reverse().map(entry => `
+            <li class="diary-item" data-id="${peekEscapeHtml(entry.id || '')}">
+                <h3 class="diary-item-title">${peekEscapeHtml(entry.title)}</h3>
+                <p class="diary-item-preview">${peekEscapeHtml(String(entry.content || '').replace(/!\w\{([^{}]*)\}|\|\|([^|]*)\|\||\*\*|~~/g, (m, a, b) => a ?? (b != null ? '■■' : '')).split(/\n|\\n/)[0])}</p>
+            </li>`).join('')
+        : '';
+    screen.innerHTML = `
+        <header class="app-header">
+            <button class="back-btn" data-target="peek-screen">‹</button>
+            <div class="title-container"><h1 class="title">日记</h1></div>
+            <button class="action-btn diary-write-btn" type="button" aria-label="写一篇新的">${refreshIcon}</button>
+        </header>
+        <main class="content">
+            ${busy ? '<p class="placeholder-text">正在写今天的日记...</p>' : ''}
+            ${list ? `<ul class="diary-list">${list}</ul>` : (busy ? '' : '<p class="placeholder-text">还没有日记，点右上角 + 写一篇。</p>')}
+        </main>`;
+    screen.querySelector('.diary-write-btn').addEventListener('click', () => generateAndRenderPeekContent('diary', { forceRefresh: true }));
+    screen.querySelectorAll('.diary-item').forEach(item => item.addEventListener('click', () => renderPeekDiary(data, item.dataset.id)));
 }

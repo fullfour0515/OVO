@@ -7,7 +7,8 @@ function generatePeekContentPrompt(char, appType, mainChatContext, format = getP
         cart: "电商平台的购物车",
         transfer: "文件传输助手（用于记录临时想法、链接等）",
         browser: "浏览器历史记录",
-        drafts: "邮件或消息的草稿箱"
+        drafts: "邮件或消息的草稿箱",
+        diary: "私人日记本"
     };
     const appName = appNameMapping[appType] || appType;
 
@@ -341,6 +342,38 @@ ${example(`<result>
 </result>`)}`;
             break;
         }
+        case 'diary': {
+            const now = new Date();
+            const today = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 星期${'日一二三四五六'[now.getDay()]}`;
+            const written = (char.peekData?.diary?.entries || []).slice(-3);
+            const earlier = written.length
+                ? `\n已经写过的最近几篇（不要重复这些内容）：\n${written.map(entry => `- ${entry.title}：${String(entry.content || '').replace(/\s+/g, ' ').slice(0, 80)}…`).join('\n')}\n`
+                : '';
+            prompt += `
+            ${example(`<result>
+              <entries>
+                <entry>
+                  <title>日记标题，例如：9月20日 晴</title>
+                  <content><![CDATA[日记正文，可以换行，并按下面的标记丰富表现力。]]></content>
+                </entry>
+              </entries>
+            </result>`)}
+            请写 1 篇 ${char.realName} 的私人日记。
+1. 日期：今天是 ${today}。标题里的日期只能是今天或今天以前，绝不能写未来的日期。
+2. 视角：用 ${char.realName} 的第一人称写，要充满Ta的个人情感、思考和不会说出口的秘密。写到我的时候用“${char.myName}”或者第三人称“他/她”，不要写 {{user}} 这类占位符。
+3. 长度：正文 300-600 字。
+4. 标记（自然地用几处，不必每种都用）：
+- **加粗文字**：强调
+- ~~划掉的文字~~：改变主意或自我否定
+- !h{黄色高亮}：关键词或重要信息
+- !u{粉色下划线}：人名、地名或特殊名词
+- !e{粉色强调}：强烈的情绪
+- !w{手写体}：引言、歌词或特别的笔记
+- !m{凌乱的手写体}：激动、慌乱或潦草的心情
+- ||涂黑||：藏起来的秘密或敏感词，每次 2-5 个字
+${earlier}${useJson ? '正文写进 content 字符串，换行用 \\n。' : '正文请用 <![CDATA[ ]]> 包裹。'}`;
+            break;
+        }
         default:
             prompt += `${example(`<result><error>Unknown app type</error></result>`)}`;
             break;
@@ -410,6 +443,7 @@ ${example(`<result>
         browser: '角色对浏览记录的批注', drafts: '角色未发送的草稿正文', transfer: '角色发给自己的文字',
         timeThoughts: '角色对童年的描述和想说的话', steps: '角色的运动批注', unlock: '角色小号简介、帖子与角色本人评论'
     };
+    if (appType === 'diary') return prompt;
     return prompt + (authored[appType] && typeof BilingualContent !== 'undefined' ? BilingualContent.prompt(char, 'peek', authored[appType]) : '');
 }
 
@@ -424,7 +458,8 @@ const peekAppViews = {
     steps: ['peek-steps-screen', data => renderPeekSteps(data)],
     timeThoughts: ['peek-time-thoughts-screen', data => renderPeekTimeThoughts(data)],
     unlock: ['peek-unlock-screen', data => renderPeekUnlock(data)],
-    wallet: ['peek-wallet-screen', data => renderPeekWallet(data)]
+    wallet: ['peek-wallet-screen', data => renderPeekWallet(data)],
+    diary: ['peek-diary-screen', data => renderPeekDiary(data)]
 };
 
 async function generateAndRenderPeekContent(appType, options = {}) {
@@ -441,6 +476,7 @@ async function generateAndRenderPeekContent(appType, options = {}) {
     }
 
     const [screen, render] = peekAppViews[appType];
+    if (appType === 'diary') ensurePeekDiaryScreen();
     const clearRevision = getPeekClearRevision(char.id, appType);
     const cachedData = char.peekData?.[appType];
     if (!forceRefresh && cachedData) {
@@ -492,12 +528,26 @@ async function generateAndRenderPeekContent(appType, options = {}) {
 
         const format = getPeekResponseFormat(char);
         const systemPrompt = generatePeekContentPrompt(char, appType, mainChatContext, format);
-        // 人设、世界书和最近聊天对每个 app 都一样，拆成系统提示词，缓存友好模式会给它打缓存断点；
-        // 「全部刷新」连着刷十几个 app 时，后面的只按缓存价读这一大段，app 自己的要求放在用户消息里。
-        const sharedCut = systemPrompt.indexOf('现在，我正在偷看Ta手机上的');
-        const peekMessages = sharedCut > 0
-            ? [{ role: 'system', content: systemPrompt.slice(0, sharedCut).trim() }, { role: 'user', content: systemPrompt.slice(sharedCut) }]
-            : [{ role: 'user', content: systemPrompt }];
+        // 每个 app 共用的部分排在前面，各打一个缓存断点，挨个点不同 app 生成时都能读缓存：
+        // 1) 人设、世界书、我的人设：不聊天就不变，系统提示词；
+        // 2) 最近聊天：两次生成之间没聊天就不变，单独一条消息；
+        // 3) 这个 app 自己的要求：放最后，每个 app 不一样。
+        const contextCut = systemPrompt.indexOf('最近，我（称呼为');
+        const taskCut = systemPrompt.indexOf('现在，我正在偷看Ta手机上的');
+        let peekMessages;
+        if (contextCut > 0 && taskCut > contextCut) {
+            const contextMessage = { role: 'user', content: systemPrompt.slice(contextCut, taskCut).trim() };
+            peekMessages = [
+                { role: 'system', content: systemPrompt.slice(0, contextCut).trim() },
+                contextMessage,
+                { role: 'user', content: systemPrompt.slice(taskCut) }
+            ];
+            window.OvoCacheMode?.markHistory?.(contextMessage);
+        } else if (taskCut > 0) {
+            peekMessages = [{ role: 'system', content: systemPrompt.slice(0, taskCut).trim() }, { role: 'user', content: systemPrompt.slice(taskCut) }];
+        } else {
+            peekMessages = [{ role: 'user', content: systemPrompt }];
+        }
         
         const requestBody = {
             model: model,
@@ -538,6 +588,7 @@ async function generateAndRenderPeekContent(appType, options = {}) {
                     isRecordList(generatedData.posts) && generatedData.posts.every(post => !post.content || typeof post.content === 'string');
                 break;
             case 'wallet': isValid = isRecordList(generatedData?.income) && isRecordList(generatedData?.expense) && isRecord(generatedData.summary); break;
+            case 'diary': isValid = isRecordList(generatedData?.entries) && generatedData.entries.length > 0 && generatedData.entries.every(entry => typeof entry.content === 'string'); break;
             default: isValid = false;
         }
 
@@ -559,6 +610,16 @@ async function generateAndRenderPeekContent(appType, options = {}) {
                 if (!conv.partnerRelation) conv.partnerRelation = '熟人';
                 conv.history = conv.history || [];
             });
+        }
+
+        // 日记是一本一直往后写的本子：新写的接在旧的后面，不覆盖
+        if (appType === 'diary') {
+            const stamp = Date.now();
+            const fresh = generatedData.entries.map((entry, index) => ({
+                id: 'diary_' + stamp + '_' + index, createdAt: stamp,
+                title: String(entry.title ?? '').trim() || '无题', content: String(entry.content)
+            }));
+            generatedData.entries = [...(char.peekData?.diary?.entries || []), ...fresh].slice(-100);
         }
 
         const persistGenerated = async () => {
@@ -613,5 +674,9 @@ async function generateAndRenderPeekContent(appType, options = {}) {
         return false;
     } finally {
         generatingPeekApps.delete(appType);
+        // 日记页上的「正在写」提示要在生成结束后收掉
+        if (appType === 'diary' && !background && currentChatId === characterId && document.getElementById('peek-diary-screen')) {
+            renderPeekDiary(db.characters.find(c => c.id === characterId)?.peekData?.diary);
+        }
     }
 }
