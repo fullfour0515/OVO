@@ -689,7 +689,7 @@ function formatTimeGap(milliseconds) {
 }
 
 function calculateVoiceDuration(text) {
-    return Math.max(1, Math.min(60, Math.ceil(text.length / 3.5)));
+    return Math.max(1, Math.min(60, Math.ceil(String(text || "").replace(/「[^「」]*」/g, "").length / 3.5)));
 }
 
 // 模板处理函数：替换头像、名字等变量

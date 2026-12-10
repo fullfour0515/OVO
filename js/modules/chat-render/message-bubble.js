@@ -985,7 +985,18 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         bubbleElement.innerHTML = `<svg class="play-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg><svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z"/></svg><span class="duration">${calculateVoiceDuration(voiceText)}"</span>`;
         const transcriptDiv = document.createElement('div');
         transcriptDiv.className = 'voice-transcript';
-        transcriptDiv.textContent = window.TTSService?.formatVoiceTranscript(voiceText, isSent) ?? voiceText;
+        const transcriptText = window.TTSService?.formatVoiceTranscript(voiceText, isSent) ?? voiceText;
+        // 末尾带「中文翻译」时，翻译另起一行（语音只念原文）
+        const transMatch = String(transcriptText).match(/^([\s\S]*?\S)\s*「([^「」]+)」\s*$/);
+        if (transMatch) {
+            transcriptDiv.textContent = transMatch[1];
+            const transDiv = document.createElement('div');
+            transDiv.className = 'voice-transcript-trans';
+            transDiv.textContent = transMatch[2];
+            transcriptDiv.appendChild(transDiv);
+        } else {
+            transcriptDiv.textContent = transcriptText;
+        }
         wrapper.appendChild(transcriptDiv);
     } else if (photoVideoMatch) {
         const pvContent = photoVideoMatch[1].trim();

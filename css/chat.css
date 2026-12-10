@@ -3102,3 +3102,6 @@
 #message-area > .message-wrapper.ovo-lazy-paint {
     content-visibility: auto;
 }
+
+/* 语音转文字里的中文翻译另起一行 */
+.voice-transcript .voice-transcript-trans { margin-top: 4px; padding-top: 4px; border-top: 0.5px solid currentColor; border-top-color: rgba(127,127,127,.25); opacity: .75; font-size: .92em; }
