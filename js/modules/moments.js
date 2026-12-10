@@ -2456,8 +2456,11 @@ ${batch.options.worldReference ? '可参考以下世界书，不得违背：\n' 
         const cleaned = String(content || '').replace(pattern, '').replace(/\n{3,}/g, '\n\n').trim();
         if (!commands.length || !character) return { cleaned, errors: [] };
         const actorId = charActor(character.id);
-        if (controls && !controls.chatAllowed(actorId, isBackground)) return { cleaned, errors: ['当前设置未允许此类聊天中的动态操作'] };
-        const task = controls?.context(isBackground ? 'background' : 'chat', [actorId]) || { source: isBackground ? 'background' : 'chat' };
+        // 'offline'：VPS 离线主动消息拉回来的回复。它看到的是聊天时的提示词，按聊天权限执行，
+        // 不依赖「后台消息」开关；发动态/Story 仍然要「后台发动态」开着。
+        const offline = isBackground === 'offline';
+        if (controls && !controls.chatAllowed(actorId, offline ? false : isBackground)) return { cleaned, errors: ['当前设置未允许此类聊天中的动态操作'] };
+        const task = controls?.context(isBackground && !offline ? 'background' : 'chat', [actorId]) || { source: isBackground && !offline ? 'background' : 'chat' };
         const settings = characterSettings(character);
         const errors = [];
         for (const command of commands) {
@@ -2468,6 +2471,7 @@ ${batch.options.worldReference ? '可参考以下世界书，不得违背：\n' 
             try {
                 if (type === 'post' || type === 'story') {
                     if (!publicationEnabled(actorId, type, task.source)) { errors.push('当前设置不允许发布' + (type === 'story' ? ' Story' : '动态')); continue; }
+                    if (offline && characterSettings(character).backgroundPostEnabled === false) { errors.push('「后台发动态」关着，离线时不发布'); continue; }
                     if (!settings[type === 'post' ? 'postEnabled' : 'storyEnabled'] || !await generatePost(actorId, type, false, null, task)) errors.push(`${type} 发布失败`);
                 } else if (type === 'rename') {
                     const result = await changeNickname(actorId, '', String(command[2] || ''), true);

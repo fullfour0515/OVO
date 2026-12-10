@@ -323,7 +323,7 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         }
 
         if (targetChatType === 'private' && window.Moments && typeof window.Moments.consumeAiCommands === 'function') {
-            const momentsResult = await window.Moments.consumeAiCommands(fullResponse, chat, isBackground);
+            const momentsResult = await window.Moments.consumeAiCommands(fullResponse, chat, replyOptions.proactiveServer ? 'offline' : isBackground);
             fullResponse = momentsResult.cleaned;
             if (momentsResult.errors.length) fullResponse += `\n[系统提示：动态操作未完成：${momentsResult.errors.join('；')}]`;
         }
