@@ -115,6 +115,82 @@
         return { content: content.trim(), reasoning: reasoning.trim() };
     }
 
+    // 流式读回来：思考和正文边到边显示。连接长时间没有任何数据就当断了，报错给她看，不再无限转圈。
+    const FIRST_BYTE_LIMIT = 180;   // 秒：发出去以后多久还没有任何回音就算超时
+    const IDLE_LIMIT = 120;         // 秒：开始回了以后中途多久没新数据就算断了
+    let lastError = null;           // { chatId, at, message }
+
+    function liveUpdate() {
+        if (!generating || !generating.live) return;
+        const screen = document.getElementById(SCREEN_ID);
+        if (!screen) return;
+        const live = generating.live;
+        const phase = screen.querySelector('.sr-live-phase');
+        if (phase) phase.textContent = live.phase;
+        const think = screen.querySelector('.sr-live-thinking');
+        if (think) {
+            think.style.display = live.reasoning ? '' : 'none';
+            const box = think.querySelector('div');
+            if (box) { box.textContent = live.reasoning; box.scrollTop = box.scrollHeight; }
+        }
+        const text = screen.querySelector('.sr-live-text');
+        if (text) { text.style.display = live.content ? '' : 'none'; text.textContent = live.content; }
+    }
+
+    async function readStream(response, protocol, live, watchdog) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '', usage = {}, done = false, raw = '', sawData = false;
+        const handle = block => {
+            const data = block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
+            if (!data) return;
+            sawData = true;
+            if (data.trim() === '[DONE]') { done = true; return; }
+            let parsed;
+            try { parsed = JSON.parse(data); } catch (_) { return; }
+            if (parsed?.type === 'error' || (parsed?.error && !parsed?.choices)) {
+                const e = parsed.error || parsed;
+                throw new Error(`接口在中途报错：${e.type ? e.type + ' ' : ''}${e.message || JSON.stringify(e).slice(0, 300)}`);
+            }
+            if (parsed?.type === 'message_start' && parsed.message?.usage) usage = { ...usage, ...parsed.message.usage };
+            if (parsed?.type === 'message_delta' && parsed.usage) usage = { ...usage, ...parsed.usage };
+            if (parsed?.usage && !parsed.type) usage = parsed.usage;
+            if (parsed?.usageMetadata) usage = parsed.usageMetadata;
+            const piece = extractAiProviderResponse(parsed, protocol, true) || {};
+            if (piece.reasoning) { live.reasoning += piece.reasoning; live.phase = '他在想…'; }
+            if (piece.content) { live.content += piece.content; live.phase = '他在写…'; }
+        };
+        while (!done) {
+            const { value, done: ended } = await reader.read();
+            if (ended) break;
+            watchdog.touch();
+            const chunk = decoder.decode(value, { stream: true });
+            buffer += chunk;
+            if (protocol === 'gemini' && !sawData) raw += chunk;
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop();
+            for (const block of blocks) handle(block);
+            liveUpdate();
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) handle(buffer);
+        // Gemini 不带 alt=sse 时回的是一整个 JSON 数组，不是 data: 行
+        if (protocol === 'gemini' && !sawData && raw.trim()) {
+            try {
+                const arr = JSON.parse(raw);
+                for (const item of (Array.isArray(arr) ? arr : [arr])) {
+                    const piece = extractAiProviderResponse(item, protocol, true) || {};
+                    live.reasoning += piece.reasoning || '';
+                    live.content += piece.content || '';
+                    if (item.usageMetadata) usage = item.usageMetadata;
+                }
+            } catch (_) {}
+        }
+        liveUpdate();
+        const wrapped = protocol === 'gemini' ? { usageMetadata: usage } : { usage };
+        return { usage: readUsage(wrapped) };
+    }
+
     async function generate(chat) {
         if (generating) return;
         const r = room(chat);
@@ -125,12 +201,27 @@
         if (!history.length) { showToast('上下文里还没有消息'); return; }
 
         const controller = new AbortController();
-        generating = { chatId: chat.id, controller, startedAt: Date.now() };
+        const live = { reasoning: '', content: '', phase: '发出去了，等他回…' };
+        generating = { chatId: chat.id, controller, startedAt: Date.now(), live, timedOut: '' };
+        if (lastError && lastError.chatId === chat.id) lastError = null;
         render();
+        let lastByteAt = 0;
+        const watchdog = { touch() { lastByteAt = Date.now(); } };
         const tick = setInterval(() => {
+            if (!generating) return;
             const el = document.querySelector(`#${SCREEN_ID} .sr-waiting-time`);
-            if (el && generating) el.textContent = `${Math.round((Date.now() - generating.startedAt) / 1000)}s`;
+            const now = Date.now();
+            if (el) el.textContent = `${Math.round((now - generating.startedAt) / 1000)}s`;
+            const quiet = lastByteAt ? (now - lastByteAt) / 1000 : (now - generating.startedAt) / 1000;
+            const limit = lastByteAt ? IDLE_LIMIT : FIRST_BYTE_LIMIT;
+            if (quiet > limit && !generating.timedOut) {
+                generating.timedOut = lastByteAt
+                    ? `已经 ${IDLE_LIMIT} 秒没收到新内容，连接可能断了（接口或中转没报错就停了）。`
+                    : `发出去 ${FIRST_BYTE_LIMIT} 秒，接口一点回音都没有。可能是中转卡住、超时被掐断，或者上下文太长。`;
+                generating.controller.abort();
+            }
         }, 1000);
+        let usage = null;
         try {
             if (typeof inlineStickerImagesForAI === 'function') await inlineStickerImagesForAI(history);
             const historyMessages = serializeChatHistoryMessages(chat, 'private', history, apiConfig, {}, false);
@@ -139,35 +230,62 @@
                 ...historyMessages,
                 { role: 'user', content: r.rules.trim() || DEFAULT_RULES }
             ];
-            const body = { model: apiConfig.model, messages, stream: false, max_tokens: 16000, __ovoThinking: thinkingConfig(chat, r) };
-            // 总结间固定不流式，整段拿回来再拆气泡
-            const requestConfig = { ...apiConfig, streamEnabled: false };
-            const prepared = prepareAiProviderRequest(requestConfig, body, getApiConfigHeaders(requestConfig), getApiConfigEndpoint(requestConfig, false), false);
+            const body = { model: apiConfig.model, messages, stream: true, max_tokens: 16000, __ovoThinking: thinkingConfig(chat, r) };
+            const requestConfig = { ...apiConfig, streamEnabled: true };
+            const prepared = prepareAiProviderRequest(requestConfig, body, getApiConfigHeaders(requestConfig), getApiConfigEndpoint(requestConfig, true), true);
+            const protocol = prepared.protocol === 'anthropic' ? 'anthropic' : prepared.protocol === 'gemini' ? 'gemini' : 'openai';
             const send = typeof fetchRetryingStaleConnection === 'function' ? fetchRetryingStaleConnection : fetch;
             const response = await send(prepared.endpoint, { method: 'POST', headers: prepared.headers, body: JSON.stringify(prepared.body), signal: controller.signal });
-            if (!response.ok) throw new Error(`总结失败：${response.status} ${(await response.text()).slice(0, 300)}`);
-            const payload = await response.json();
-            const protocol = prepared.protocol === 'anthropic' ? 'anthropic' : prepared.protocol === 'gemini' ? 'gemini' : 'openai';
-            const extracted = extractAiProviderResponse(payload, protocol) || {};
-            const split = splitThinking(extracted.content);
-            const reasoning = [extracted.reasoning, split.reasoning].filter(Boolean).join('\n\n').trim();
-            if (!split.content) throw new Error('模型没有返回正文');
+            watchdog.touch();
+            if (!response.ok) throw new Error(`接口返回 ${response.status}：${(await response.text().catch(() => '')).slice(0, 500) || response.statusText}`);
+            const type = response.headers.get('content-type') || '';
+            if (/json/i.test(type) && !/event-stream/i.test(type)) {
+                // 有的中转不支持流式，会直接整段返回
+                const payload = await response.json();
+                if (payload?.error) throw new Error(`接口报错：${payload.error.message || JSON.stringify(payload.error).slice(0, 300)}`);
+                const extracted = extractAiProviderResponse(payload, protocol) || {};
+                live.content = extracted.content || '';
+                live.reasoning = extracted.reasoning || '';
+                usage = readUsage(payload);
+            } else {
+                usage = (await readStream(response, protocol, live, watchdog)).usage;
+            }
+            const split = splitThinking(live.content);
+            const reasoning = [live.reasoning, split.reasoning].filter(Boolean).join('\n\n').trim();
+            if (!split.content) throw new Error(reasoning ? '他只想完了，没有写出正文（可能输出被截断或被拦了）。' : '接口回来了，但是没有任何正文。');
             r.versions.push({
                 id: `sr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
                 at: Date.now(),
                 model: apiConfig.model || '',
                 content: split.content,
                 reasoning,
-                usage: readUsage(payload),
+                usage,
                 seconds: Math.round((Date.now() - generating.startedAt) / 1000),
                 messageCount: history.length
             });
             r.index = r.versions.length - 1;
             await saveCharacter(chat.id);
         } catch (error) {
-            if (error?.name !== 'AbortError') {
+            const userStopped = error?.name === 'AbortError' && !generating?.timedOut;
+            if (!userStopped) {
+                let message = generating?.timedOut || error?.message || String(error);
+                if (!generating?.timedOut && error instanceof TypeError) message = `网络请求失败：${message}（连接被断开，或者接口地址不通）`;
+                const partial = splitThinking(live.content).content;
+                // 写到一半断了：把写出来的部分留成一版，免得白等
+                if (partial) {
+                    r.versions.push({
+                        id: `sr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        at: Date.now(), model: apiConfig.model || '', content: partial,
+                        reasoning: [live.reasoning, splitThinking(live.content).reasoning].filter(Boolean).join('\n\n').trim(),
+                        usage, seconds: Math.round((Date.now() - generating.startedAt) / 1000), messageCount: history.length, incomplete: true
+                    });
+                    r.index = r.versions.length - 1;
+                    await saveCharacter(chat.id).catch(() => {});
+                    message += ' 写出来的部分已经留成一版了。';
+                }
+                lastError = { chatId: chat.id, at: Date.now(), message };
                 console.error('[SummaryRoom]', error);
-                showToast(error.message || String(error));
+                showToast('总结失败，原因写在页面上了');
             }
         } finally {
             clearInterval(tick);
@@ -232,7 +350,11 @@
 
         let result = '';
         if (busy) {
-            result = `<div class="sr-card sr-waiting"><div class="spinner"></div><span>他在总结… <b class="sr-waiting-time">0s</b></span></div>`;
+            result = `<div class="sr-card sr-live">
+                    <div class="sr-waiting"><div class="spinner"></div><span><span class="sr-live-phase">${esc(generating.live?.phase || '他在总结…')}</span> <b class="sr-waiting-time">0s</b></span></div>
+                    <details class="sr-thinking sr-live-thinking" open style="display:none"><summary>思考过程</summary><div></div></details>
+                    <div class="sr-bubbles"><div class="sr-bubble sr-live-text" style="display:none"></div></div>
+                </div>`;
         } else if (version) {
             const bubbles = parseBubbles(version.content, chat);
             result = `
@@ -245,7 +367,7 @@
                     </div>
                     ${version.reasoning ? `<details class="sr-thinking"><summary>思考过程</summary><div>${esc(version.reasoning)}</div></details>` : ''}
                     <div class="sr-bubbles"><div class="sr-bubble">${esc(bubbles.join('\n\n'))}</div></div>
-                    <div class="sr-usage">${esc(usageLine(version.usage))}${version.seconds ? ` · ${version.seconds}s` : ''}${version.messageCount ? ` · 总结了 ${version.messageCount} 条` : ''}</div>
+                    <div class="sr-usage">${esc(usageLine(version.usage))}${version.seconds ? ` · ${version.seconds}s` : ''}${version.incomplete ? ' · 没写完（连接断了）' : ''}${version.messageCount ? ` · 总结了 ${version.messageCount} 条` : ''}</div>
                     <div class="sr-actions">
                         <button type="button" class="btn btn-secondary btn-small" data-sr-copy>复制</button>
                         <button type="button" class="btn btn-secondary btn-small" data-sr-journal ${version.savedToJournal ? 'disabled' : ''}>${version.savedToJournal ? '已存进回忆日记' : '存进回忆日记'}</button>
@@ -253,11 +375,14 @@
                 </div>`;
         }
 
-        screen.querySelector('.sr-body').innerHTML = setup + result;
+        const err = lastError && lastError.chatId === chat.id && !busy
+            ? `<div class="sr-card sr-error"><b>没总结成</b><div>${esc(lastError.message)}</div></div>` : '';
+        screen.querySelector('.sr-body').innerHTML = setup + err + result;
         const go = screen.querySelector('[data-sr-go]');
         go.textContent = busy ? '停止' : r.versions.length ? '重新总结（reroll）' : '总结';
         go.classList.toggle('sr-stop', !!busy);
         if (busy) { const el = screen.querySelector('.sr-waiting-time'); if (el) el.textContent = `${Math.round((Date.now() - generating.startedAt) / 1000)}s`; }
+        if (busy) liveUpdate();
     }
 
     function ensureStyles() {
@@ -279,6 +404,10 @@
 #${SCREEN_ID} .sr-rules { width:100%; box-sizing:border-box; border:1px solid #eee; border-radius:10px; padding:8px; font-size:14px; line-height:1.5; resize:vertical; }
 #${SCREEN_ID} .sr-toggle { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:14px; }
 #${SCREEN_ID} .sr-waiting { display:flex; align-items:center; gap:10px; color:#777; }
+#${SCREEN_ID} .sr-live .sr-waiting { margin-bottom:8px; }
+#${SCREEN_ID} .sr-error { border:1px solid #f1c4c4; background:#fff6f6; color:#a33; font-size:13px; }
+#${SCREEN_ID} .sr-error b { display:block; margin-bottom:4px; }
+#${SCREEN_ID} .sr-error div { white-space:pre-wrap; word-break:break-word; }
 #${SCREEN_ID} .sr-pager { display:flex; align-items:center; gap:10px; justify-content:center; margin-bottom:8px; color:#888; font-size:13px; }
 #${SCREEN_ID} .sr-pager button { border:1px solid #e5e5e5; background:#fff; border-radius:8px; width:32px; height:28px; font-size:16px; }
 #${SCREEN_ID} .sr-pager button:disabled { opacity:.35; }
