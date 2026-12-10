@@ -387,10 +387,9 @@ function stickerImageAllowed(msg, apiConfig, gemini) {
         if (!msg || msg.role !== 'user' || !part || typeof part.data !== 'string' || !part.data) return false;
         const mode = apiConfig && apiConfig.imageMode || '';
         if (mode === 'reject' || mode === 'description') return false;
-        // 只发已经在本地转成图片数据的；图床链接转不了（跨域拦截）就退回原来的名字/描述，
-        // 免得模型那边下载失败把整条回复弄报错
+        // Gemini 只认本地图片数据；其他接口在图床链接转不了数据（跨域拦截）时直接发链接，让模型那边自己去取图
         if (gemini) return /^data:image\/(?!gif)/i.test(part.data);
-        return /^data:image\//i.test(part.data);
+        return /^data:image\//i.test(part.data) || /^https?:\/\//i.test(part.data);
     };
 }
 
