@@ -244,6 +244,7 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
         loadNewerButton.textContent = '加载更新的消息';
         messageArea.appendChild(loadNewerButton);
     }
+    ovoToggleJumpLatest(currentPage > 1);
     requestAnimationFrame(ovoLazyPaintOldBubbles);
     if (forceScrollToBottom) {
         setTimeout(() => {
@@ -258,6 +259,27 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
             messageArea.style.scrollBehavior = '';
         }, 0);
     }
+}
+
+// 跳到很早的一页时，右下角浮一个「回到最新」，点一下直接回最新一页。
+function ovoToggleJumpLatest(show) {
+    const host = messageArea && messageArea.parentElement;
+    if (!host) return;
+    let btn = document.getElementById('ovo-jump-latest');
+    if (!show) { if (btn) btn.remove(); return; }
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.id = 'ovo-jump-latest';
+        btn.type = 'button';
+        btn.textContent = '↓ 回到最新';
+        btn.style.cssText = 'position:absolute;right:14px;bottom:14px;z-index:20;border:none;border-radius:18px;padding:8px 14px;font-size:13px;background:rgba(60,60,60,.78);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.15);cursor:pointer;';
+        btn.addEventListener('click', () => {
+            currentPage = 1;
+            renderMessages(false, true);
+        });
+    }
+    if (btn.parentElement !== host) host.appendChild(btn);
 }
 
 // 往上翻得多了气泡上千个，手机滚动会卡。离屏幕远的旧气泡交给浏览器跳过排版和绘制，
