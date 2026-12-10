@@ -1278,10 +1278,16 @@ body.night-mode-active .mcp-message-head .mcp-status-tag.failed { color: #e8a1a9
 }
 
 /* 工具回合：思维链小苹果挤在最后一行「调用：」左边（js/modules/mcp/call-apple.js） */
-.message-wrapper.mcp-activity-wrapper.mcp-has-apple {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+#message-area .message-wrapper.mcp-activity-wrapper.mcp-has-apple {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  text-align: left;
+}
+#message-area .mcp-activity-wrapper.mcp-has-apple:not(.mcp-call-open) > .mcp-message-card {
+  display: none !important;
 }
 .mcp-has-apple > .mcp-call-apple {
   flex: 0 0 auto;
