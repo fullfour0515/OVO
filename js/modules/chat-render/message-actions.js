@@ -223,6 +223,19 @@ function addMessageBubble(message, targetChatId, targetChatType) {
         return; 
     }
 
+    // 从聊天地图跳到很早的一页后，屏幕底下不是最新消息。来了新消息先翻回最新一页，
+    // 再去掉这一页里已经画出来的这条（下面会按原来的方式再加一次，带上它自己的时间分隔）。
+    if (typeof currentPage !== 'undefined' && currentPage > 1) {
+        currentPage = 1;
+        renderMessages(false, true);
+        const dup = message.id ? Array.from(messageArea.querySelectorAll('[data-id]')).filter(n => n.dataset.id === message.id) : [];
+        dup.forEach(n => {
+            const prev = n.previousElementSibling;
+            n.remove();
+            if (prev && prev.classList.contains('time-divider') && !prev.nextElementSibling) prev.remove();
+        });
+    }
+
     if (currentChatType === 'private') {
         const character = db.characters.find(c => c.id === currentChatId);
         const updateStatusRegex = new RegExp(`\\[${character.realName}更新状态为[：:](.*?)\\]`);

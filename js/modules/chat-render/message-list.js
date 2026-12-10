@@ -53,11 +53,8 @@ function formatTimestampByFormat(timestamp, chat) {
     return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
-    const chat = (currentChatType === 'private') ? db.characters.find(c => c.id === currentChatId) : db.groups.find(g => g.id === currentChatId);
-    if (!chat || !chat.history) return;
-    const oldScrollHeight = messageArea.scrollHeight;
-    
+// 界面上实际显示的那串消息（去掉收纳的节点和隐藏的动态旁白）。分页、聊天地图跳转都按这个算位置。
+function ovoDisplayHistory(chat) {
     // 节点系统：过滤掉已收纳节点的消息
     let displayHistory = chat.history;
     if (currentChatType === 'private' && chat.nodes) {
@@ -88,6 +85,15 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     }
     if (currentChatType === 'private' && !chat.momentsSettings?.showActivityNarration) displayHistory = displayHistory.filter(message => !message.isMomentsActivity);
 
+    return displayHistory;
+}
+
+function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
+    const chat = (currentChatType === 'private') ? db.characters.find(c => c.id === currentChatId) : db.groups.find(g => g.id === currentChatId);
+    if (!chat || !chat.history) return;
+    const oldScrollHeight = messageArea.scrollHeight;
+    
+    const displayHistory = ovoDisplayHistory(chat);
     const totalMessages = displayHistory.length;
     
     // 确保 MESSAGES_PER_PAGE 存在
