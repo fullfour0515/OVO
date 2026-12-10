@@ -674,11 +674,11 @@ function renderPeekDiary(data, openId = null) {
         <header class="app-header">
             <button class="back-btn" data-target="peek-screen">‹</button>
             <div class="title-container"><h1 class="title">日记</h1></div>
-            <button class="action-btn diary-write-btn" type="button" aria-label="写一篇新的">${refreshIcon}</button>
+            <button class="action-btn diary-write-btn" type="button" aria-label="写三篇新的">${refreshIcon}</button>
         </header>
         <main class="content">
-            ${busy ? '<p class="placeholder-text">正在写今天的日记...</p>' : ''}
-            ${list ? `<ul class="diary-list">${list}</ul>` : (busy ? '' : '<p class="placeholder-text">还没有日记，点右上角 + 写一篇。</p>')}
+            ${busy ? '<p class="placeholder-text">正在写日记...</p>' : ''}
+            ${list ? `<ul class="diary-list">${list}</ul>` : (busy ? '' : '<p class="placeholder-text">还没有日记，点右上角 + 写三篇。</p>')}
         </main>`;
     screen.querySelector('.diary-write-btn').addEventListener('click', () => generateAndRenderPeekContent('diary', { forceRefresh: true }));
     screen.querySelectorAll('.diary-item').forEach(item => item.addEventListener('click', () => renderPeekDiary(data, item.dataset.id)));

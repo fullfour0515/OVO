@@ -226,6 +226,7 @@
                 </div>
                 <div class="sr-label">总结规则（最后一条发给他）<button type="button" class="sr-link" data-sr-reset-rules>恢复默认</button></div>
                 <textarea class="sr-rules" data-sr-rules rows="7">${esc(r.rules)}</textarea>
+                <div class="sr-row"><button type="button" class="btn btn-primary btn-small" data-sr-save-rules>保存总结规则</button></div>
                 <label class="sr-toggle"><input type="checkbox" data-sr-thinking ${r.thinking ? 'checked' : ''}><span>思考</span></label>
             </details>`;
 
@@ -340,6 +341,11 @@
             } else if (t.closest('[data-sr-journal]')) {
                 const v = r.versions[r.index];
                 if (v && !v.savedToJournal) await saveAsJournal(chat, v);
+            } else if (t.closest('[data-sr-save-rules]')) {
+                const box = screen.querySelector('[data-sr-rules]');
+                if (box) r.rules = box.value;
+                const saved = await saveCharacter(chat.id);
+                showToast(saved === false ? '保存失败，请重试' : '总结规则已保存');
             } else if (t.closest('[data-sr-reset-rules]')) {
                 r.rules = DEFAULT_RULES; await saveCharacter(chat.id); render();
             }
