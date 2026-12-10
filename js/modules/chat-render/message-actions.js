@@ -442,27 +442,8 @@ function addMessageBubble(message, targetChatId, targetChatType) {
             if (message.id) _naiAutoGenNewMsgIds.add(message.id);
             const bubbleElement = createMessageBubbleElement(interactiveOriginal || message, isContinuous);
             if (bubbleElement) {
-                // Check for timestamp display
-                const history = character.history;
-                let shouldShowTimestamp = false;
-                if (history.length >= 2) {
-                    const prevMsg = history[history.length - 2];
-                    const timeDiff = message.timestamp - prevMsg.timestamp;
-                    const isSameDay = new Date(message.timestamp).toDateString() === new Date(prevMsg.timestamp).toDateString();
-                    if (timeDiff > 10 * 60 * 1000 || !isSameDay) {
-                        shouldShowTimestamp = true;
-                    }
-                } else if (history.length === 1) {
-                    shouldShowTimestamp = true;
-                }
-
-                if (shouldShowTimestamp) {
-                    const timeDivider = document.createElement('div');
-                    timeDivider.className = 'message-wrapper system-notification time-divider';
-                    const timeText = formatTimeDivider(message.timestamp);
-                    timeDivider.innerHTML = `<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">${timeText}</div>`;
-                    messageArea.appendChild(timeDivider);
-                }
+                // 中间时间戳：和整页重绘同一套规则（第一条、跨天、离上一条时间戳满 10 分钟）
+                if (ovoNeedsTimeDivider(character, message)) messageArea.appendChild(ovoTimeDividerElement(message.timestamp));
 
                 appendChatBubble(messageArea, bubbleElement);
                 
@@ -619,27 +600,8 @@ function addMessageBubble(message, targetChatId, targetChatType) {
         if (message.id) _naiAutoGenNewMsgIds.add(message.id);
         const bubbleElement = createMessageBubbleElement(interactiveOriginal || message, isContinuous);
         if (bubbleElement) {
-            // Check for timestamp display
-            const history = group.history;
-            let shouldShowTimestamp = false;
-            if (history.length >= 2) {
-                const prevMsg = history[history.length - 2];
-                const timeDiff = message.timestamp - prevMsg.timestamp;
-                const isSameDay = new Date(message.timestamp).toDateString() === new Date(prevMsg.timestamp).toDateString();
-                if (timeDiff > 10 * 60 * 1000 || !isSameDay) {
-                    shouldShowTimestamp = true;
-                }
-            } else if (history.length === 1) {
-                shouldShowTimestamp = true;
-            }
-
-            if (shouldShowTimestamp) {
-                const timeDivider = document.createElement('div');
-                timeDivider.className = 'message-wrapper system-notification time-divider';
-                const timeText = formatTimeDivider(message.timestamp);
-                timeDivider.innerHTML = `<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">${timeText}</div>`;
-                messageArea.appendChild(timeDivider);
-            }
+            // 中间时间戳：和整页重绘同一套规则（第一条、跨天、离上一条时间戳满 10 分钟）
+            if (ovoNeedsTimeDivider(group, message)) messageArea.appendChild(ovoTimeDividerElement(message.timestamp));
 
             messageArea.appendChild(bubbleElement);
             

@@ -53,6 +53,35 @@ function formatTimeDividerIM(timestamp) {
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
 }
 
+// 中间时间戳：第一条、跨天、或者离上一条时间戳满 10 分钟（一直在聊也会出）
+const OVO_TIME_DIVIDER_GAP = 10 * 60 * 1000;
+function ovoTimeDividerIds(list) {
+    const ids = new Set();
+    let lastDivider = 0, prevTime = 0;
+    (list || []).forEach(m => {
+        if (!m) return;
+        const t = Number(m.timestamp) || 0;
+        const newDay = !prevTime || new Date(t).toDateString() !== new Date(prevTime).toDateString();
+        if (!lastDivider || newDay || t - lastDivider >= OVO_TIME_DIVIDER_GAP) { ids.add(m); if (m.id) ids.add(m.id); lastDivider = t; }
+        prevTime = t;
+    });
+    return ids;
+}
+function ovoTimeDividerElement(timestamp) {
+    const el = document.createElement('div');
+    el.className = 'message-wrapper system-notification time-divider';
+    el.innerHTML = `<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">${formatTimeDivider(timestamp)}</div>`;
+    // 给对话框美化用的 iMessage 写法（今天 07:38 / 周五 09:06 / 7月10日 周五 09:06），默认不显示
+    el.firstChild.dataset.im = formatTimeDividerIM(timestamp);
+    return el;
+}
+// 新消息追加时用：这条要不要带时间戳
+function ovoNeedsTimeDivider(chat, message) {
+    const list = typeof ovoDisplayHistory === 'function' ? ovoDisplayHistory(chat) : chat.history;
+    const ids = ovoTimeDividerIds(list);
+    return ids.has(message) || (!!message.id && ids.has(message.id));
+}
+
 // 根据时间戳格式设置生成时间字符串
 function formatTimestampByFormat(timestamp, chat) {
     const d = new Date(timestamp);
@@ -118,31 +147,12 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     if (!isLoadMore && !window.InteractiveMessages) messageArea.innerHTML = '';
     const fragment = document.createDocumentFragment();
     
-    let lastMsgTime = 0;
-    
-    if (start > 0) {
-        lastMsgTime = displayHistory[start - 1].timestamp;
-    }
+    const dividerIds = ovoTimeDividerIds(displayHistory);
 
     messagesToRender.forEach((msg, index) => {
         const contextDivider = currentChatType === 'private' ? window.OvoCacheMode?.dividerFor(chat, msg) : null;
         if (contextDivider) fragment.appendChild(contextDivider);
-        const currentMsgTime = msg.timestamp;
-        const timeDiff = currentMsgTime - lastMsgTime;
-        const isSameDay = new Date(currentMsgTime).toDateString() === new Date(lastMsgTime).toDateString();
-        
-        if (timeDiff > 10 * 60 * 1000 || !isSameDay || lastMsgTime === 0) {
-            const timeDivider = document.createElement('div');
-            timeDivider.className = 'message-wrapper system-notification time-divider'; 
-            
-            const timeText = formatTimeDivider(currentMsgTime);
-            
-            timeDivider.innerHTML = `<div class="system-notification-bubble" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px;">${timeText}</div>`;
-            // 给对话框美化用的 iMessage 写法（今天 07:38 / 周五 09:06 / 7月10日 周五 09:06），默认不显示
-            timeDivider.firstChild.dataset.im = formatTimeDividerIM(currentMsgTime);
-            fragment.appendChild(timeDivider);
-        }
-        lastMsgTime = currentMsgTime;
+        if (dividerIds.has(msg)) fragment.appendChild(ovoTimeDividerElement(msg.timestamp));
 
         let isContinuous = false;
         
