@@ -220,13 +220,48 @@
         win.append(title, hint, fileBtn, fileInput, area, options, actions);
         document.body.appendChild(overlay);
 
+        // 大段内容不放进输入框：手机上几 MB 文字塞进 textarea 会直接卡死，只留在内存里，框里显示开头一小段
         let items = [];
+        let rawText = '';
+        const clearBtn = el('button', { type: 'button', className: 'btn btn-neutral' }, '清空重来');
+        clearBtn.style.cssText = 'width:100%;margin-top:6px;display:none;';
+        area.after(clearBtn);
+        const setRaw = (text, how) => {
+            rawText = String(text || '');
+            const n = rawText.length;
+            area.readOnly = true;
+            area.value = `已${how} ${n > 10000 ? (n / 10000).toFixed(1) + ' 万' : n} 字，正在识别……\n\n` + rawText.slice(0, 300) + (n > 300 ? '\n……' : '');
+            clearBtn.style.display = 'block';
+            summary.textContent = '';
+            options.style.display = 'none';
+            okBtn.disabled = true;
+            setTimeout(() => {
+                refresh();
+                area.value = area.value.replace('正在识别……', items.length ? `认出 ${items.length} 条` : '没认出格式');
+            }, 50);
+        };
+        clearBtn.addEventListener('click', () => {
+            rawText = '';
+            area.readOnly = false;
+            area.value = '';
+            clearBtn.style.display = 'none';
+            items = [];
+            options.style.display = 'none';
+            okBtn.disabled = true;
+        });
+        area.addEventListener('paste', e => {
+            const t = e.clipboardData && e.clipboardData.getData('text/plain');
+            if (!t) return;
+            e.preventDefault();
+            setRaw(t, '粘贴');
+        });
         const refresh = () => {
-            items = parseKelivo(area.value);
+            if (!area.readOnly) rawText = area.value;
+            items = parseKelivo(rawText);
             if (!items.length) {
                 options.style.display = 'none';
                 okBtn.disabled = true;
-                if (area.value.trim()) { summary.textContent = ''; showToast('没认出 Kelivo 导出格式'); }
+                if (rawText.trim()) { summary.textContent = ''; showToast('没认出 Kelivo 导出格式'); }
                 return;
             }
             const roles = [...new Set(items.map(i => i.role))];
@@ -251,11 +286,11 @@
         fileInput.addEventListener('change', async () => {
             const f = fileInput.files && fileInput.files[0];
             if (!f) return;
-            area.value = await f.text();
-            refresh();
+            setRaw(await f.text(), '读取文件');
+            fileInput.value = '';
         });
         let timer;
-        area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(refresh, 300); });
+        area.addEventListener('input', () => { if (area.readOnly) return; clearTimeout(timer); timer = setTimeout(refresh, 300); });
         cancelBtn.addEventListener('click', () => overlay.remove());
 
         okBtn.addEventListener('click', async () => {
