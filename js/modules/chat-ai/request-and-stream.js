@@ -408,8 +408,19 @@ async function inlineStickerImagesForAI(historySlice) {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 4000);
             try {
-                const response = await fetch(url, { signal: controller.signal });
-                if (!response.ok) return null;
+                let response = null;
+                try { response = await fetch(url, { signal: controller.signal }); } catch (_) { response = null; }
+                // 图床不让网页直接读图时，走自己 VPS 上推送服务的代取接口
+                if (!response || !response.ok) {
+                    const base = String(db.magicRoom?.sysNotifServerUrl || '').trim().replace(/\/$/, '');
+                    const key = String(db.magicRoom?.sysNotifServerKey || '').trim();
+                    if (!base || !key) return null;
+                    response = await fetch(`${base}/sticker-image?url=${encodeURIComponent(url)}`, {
+                        headers: { Authorization: 'Bearer ' + key }, credentials: 'omit', redirect: 'error', cache: 'no-store',
+                        signal: AbortSignal.timeout(12000)
+                    });
+                    if (!response.ok) return null;
+                }
                 const blob = await response.blob();
                 if (!/^image\//i.test(blob.type) || blob.size > 4 * 1024 * 1024) return null;
                 return await new Promise(resolve => {

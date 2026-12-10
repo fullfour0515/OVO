@@ -84,3 +84,7 @@ console.log(await response.json());
 仓库根目录运行 `node scripts/test-push.mjs` 检查前端订阅和实际 HTTP 接口之间的登记、鉴权、持久化、失效清理和断开流程。在 `server/push/` 安装依赖后运行 `npm test`，另检查配置生成、不覆盖旧密钥、真实 VAPID/AES 加密和独立启动。测试模拟推送网关，不会向真实设备发送消息。正式验收还需部署 HTTPS 服务，连接真实手机，并在关闭网页后从外部任务发送通知。
 
 实现依据：[浏览器订阅接口](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)、[web-push 服务端库](https://github.com/web-push-libs/web-push)。
+
+## 表情包代取
+
+推送服务另有 `GET /sticker-image?url=…`（同样用客户端 Token），替网页从图床取表情包图片，让模型能直接看到画面。只代取 `.env` 里 `STICKER_HOSTS` 列出的图床（逗号分隔，默认 `i.imgs.ovh`），只接受 https 和 png/jpeg/gif/webp，单张不超过 4 MB。

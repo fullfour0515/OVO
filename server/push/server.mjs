@@ -64,7 +64,35 @@ async function readBody(req) {
     return result;
 }
 
-export function createPushServer({ clientToken, sendToken, publicKey, allowedOrigins, store, sendNotification }) {
+const STICKER_TYPES = /^image\/(?:png|jpe?g|gif|webp)(?:;|$)/i;
+const STICKER_MAX_BYTES = 4 * 1024 * 1024;
+
+// 表情包图床大多不允许网页跨域读图，由服务器代取后交给网页；只代取列出的图床，避免成为开放代理
+async function fetchStickerImage(rawUrl, stickerHosts, fetchImpl) {
+    let target;
+    try { target = new URL(rawUrl || ''); } catch (_) { throw new HttpError(400, '图片地址无效'); }
+    if (target.protocol !== 'https:' || target.port || target.username || target.password || !stickerHosts.includes(target.hostname)) {
+        throw new HttpError(400, '只代取已允许的图床图片');
+    }
+    let upstream;
+    try { upstream = await fetchImpl(target.href, { redirect: 'manual', signal: AbortSignal.timeout(10000) }); }
+    catch (_) { throw new HttpError(502, '图床无法访问'); }
+    if (!upstream.ok) throw new HttpError(502, '图床返回错误');
+    const type = upstream.headers.get('content-type') || '';
+    if (!STICKER_TYPES.test(type)) throw new HttpError(415, '图床返回的不是图片');
+    const declared = Number(upstream.headers.get('content-length') || 0);
+    if (declared > STICKER_MAX_BYTES) throw new HttpError(413, '图片过大');
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of upstream.body) {
+        size += chunk.length;
+        if (size > STICKER_MAX_BYTES) throw new HttpError(413, '图片过大');
+        chunks.push(chunk);
+    }
+    return { type: type.split(';')[0].trim().toLowerCase(), body: Buffer.concat(chunks) };
+}
+
+export function createPushServer({ clientToken, sendToken, publicKey, allowedOrigins, store, sendNotification, stickerHosts = ['i.imgs.ovh'], fetchImpl = fetch }) {
     if (typeof clientToken !== 'string' || typeof sendToken !== 'string' || clientToken.length < 32 || sendToken.length < 32 || clientToken === sendToken) {
         throw new Error('请使用两个不同的、至少 32 字符的随机 Token');
     }
@@ -100,6 +128,12 @@ export function createPushServer({ clientToken, sendToken, publicKey, allowedOri
             const route = new URL(req.url, 'http://localhost').pathname;
             if (!authorized(req, route === '/send' ? sendToken : clientToken)) throw new HttpError(401, 'Token 无效');
             if (route === '/vapid-public-key' && req.method === 'GET') return reply(200, { protocol: 'ovo-web-push-v1', publicKey });
+            if (route === '/sticker-image' && req.method === 'GET') {
+                const image = await fetchStickerImage(new URL(req.url, 'http://localhost').searchParams.get('url'), stickerHosts, fetchImpl);
+                res.setHeader('Content-Type', image.type);
+                res.setHeader('Cache-Control', 'private, max-age=86400');
+                res.writeHead(200); res.end(image.body); return;
+            }
             if (!['POST', 'DELETE'].includes(req.method)) throw new HttpError(404, '接口不存在');
             const body = await readBody(req);
             if (route === '/subscriptions' && req.method === 'POST') {
