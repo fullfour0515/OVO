@@ -7,7 +7,7 @@
     const DONE_KEY = 'ovo_proactive_done_v1';
     const CARD_ID = 'ovo-proactive-card';
     const DEFAULT_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
-    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT };
+    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, chatId: '' };
     let captured = null;
     let pulling = false;
     let heartbeatTimer = null;
@@ -59,8 +59,16 @@
     }
 
     // 发请求时调用：messages = [系统提示词, ...聊天记录]
+    // 只认魔法屋里选中的那个角色；没选时沿用旧行为（最后聊的那个）
+    function isTarget(chat, s = settings()) { return !!chat && (!s.chatId || chat.id === s.chatId); }
+
+    function privateChats() {
+        return (typeof db !== 'undefined' && Array.isArray(db.characters)) ? db.characters : [];
+    }
+    function chatLabel(chat) { return chat ? (chat.remarkName || chat.realName || '未命名') : ''; }
+
     function capture(chat, messages) {
-        if (!chat || !Array.isArray(messages) || !messages.length) return;
+        if (!chat || !Array.isArray(messages) || !messages.length || !isTarget(chat)) return;
         const [first, ...rest] = messages;
         captured = {
             chatId: chat.id,
@@ -75,7 +83,7 @@
 
     // 每次回复完成时调用：把这次回复接到快照后面，同步上去
     function afterReply(chat, fullResponse) {
-        if (!ready() || !captured || !chat || captured.chatId !== chat.id) return;
+        if (!ready() || !captured || !chat || captured.chatId !== chat.id || !isTarget(chat)) return;
         const reply = stripThinking(fullResponse);
         if (reply) captured.messages.push({ role: 'assistant', content: reply });
         captured.messages = captured.messages.slice(-400);
@@ -158,8 +166,10 @@
 
     function describeStatus(s) {
         const parts = [];
+        const pick = settings().chatId ? privateChats().find(c => c.id === settings().chatId) : null;
         if (s.chatName) parts.push(`快照：和${s.chatName}的 ${s.messageCount} 条记录`);
         else parts.push('还没有快照：开着这个开关和他聊一句就会同步');
+        if (pick && s.chatName && ![pick.realName, pick.remarkName].includes(s.chatName)) parts.push(`快照还是${s.chatName}的，去和${chatLabel(pick)}聊一句，等他回完就换过来`);
         parts.push(`今天已发 ${s.todayCount}${s.settings ? ` / ${s.settings.dailyCap}` : ''} 条`);
         parts.push(`现在：${s.waiting}`);
         if (!s.apiReady) parts.push('服务器还没填 API');
@@ -185,6 +195,7 @@
             <div class="magic-room-card-heading"><h2>离线主动消息</h2><p>OVO 没开着的时候，由你 VPS 上的服务按沉默时长主动发消息并推送；打开 OVO 自动收进聊天记录。</p></div>
             <div class="kkt-item"><div class="kkt-item-label">开启</div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''} aria-label="开启离线主动消息"><span class="kkt-slider"></span></label></div></div>
             <div class="ovo-proactive-fields">
+                <label class="ovo-proactive-wide">谁来主动找你<select data-k="chatId"></select></label>
                 <label>服务地址<input type="url" data-k="url" placeholder="https://你的子域名" value="${escapeAttr(s.url)}"></label>
                 <label>Token<input type="password" data-k="token" placeholder="服务器 .env 里的 CLIENT_TOKEN" value="${escapeAttr(s.token)}" autocomplete="off"></label>
                 <label>沉默多久后找你（分钟）<input type="number" data-k="silenceMinutes" min="15" max="2880" value="${escapeAttr(s.silenceMinutes)}"></label>
@@ -201,6 +212,18 @@
             <pre class="ovo-proactive-status" aria-live="polite"></pre>`;
         panel.appendChild(card);
         const status = card.querySelector('.ovo-proactive-status');
+        const picker = card.querySelector('select[data-k="chatId"]');
+        const fillPicker = () => {
+            const chosen = settings().chatId;
+            const chats = privateChats();
+            const options = ['<option value="">最后聊过的那个（不固定）</option>']
+                .concat(chats.map(c => `<option value="${escapeAttr(c.id)}">${escapeAttr(chatLabel(c))}</option>`));
+            if (chosen && !chats.some(c => c.id === chosen)) options.push(`<option value="${escapeAttr(chosen)}">（已删除的聊天）</option>`);
+            picker.innerHTML = options.join('');
+            picker.value = chosen || '';
+        };
+        fillPicker();
+        document.getElementById('magic-room-tab-runtime')?.addEventListener('click', fillPicker);
         const read = () => {
             const next = settings();
             card.querySelectorAll('[data-k]').forEach(input => { next[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value.trim(); });
