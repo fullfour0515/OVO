@@ -366,7 +366,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
     const updateStatusRegex = /\[(.*?)更新状态为[：:](.*?)\]/;
     const callInviteRegex = /\[(.*?)向(.*?)发起了(视频|语音)通话\]/;
     const callRejectRegex = /\[(.*?)拒绝了(.*?)的(视频|语音)通话\]/;
-    const callEventRegex = /^\[((?:视频|语音)通话(?:已接通|结束[^\]]*)|[^\]]*?取消了(?:视频|语音)通话)\]$/;
+    const callEventRegex = /^\[((?:视频|语音)通话(?:已接通|结束[^\]]*)|[^\]]*?取消了(?:视频|语音)通话|未接(?:视频|语音)通话[^\]]*)\]$/;
     const reminderMsgRegex = /\[(.*?)(?:创建了提醒|添加了待办|完成了待办|提醒你|的待办到期|提醒.*?)[：:](.*?)\]/;
 
     const timeSkipMatch = content.match(timeSkipRegex);

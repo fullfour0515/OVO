@@ -435,16 +435,19 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
             const callInviteMatch = item.content.match(callInviteRegex);
             if (callInviteMatch) {
                 const type = callInviteMatch[3] === '视频' ? 'video' : 'voice';
+                // 离线主动消息里的来电：打开 OVO 时已经过了好几分钟的，不再响铃，记成未接来电
+                const missed = !!(replyOptions.proactiveServer && replyOptions.createdAt && Date.now() - replyOptions.createdAt > 5 * 60 * 1000);
                 // 触发来电界面
-                if (window.VideoCallModule && typeof window.VideoCallModule.receiveCall === 'function') {
-                    window.VideoCallModule.receiveCall(type);
+                if (!missed && window.VideoCallModule && typeof window.VideoCallModule.receiveCall === 'function') {
+                    window.VideoCallModule.receiveCall(type, replyOptions.proactiveServer ? targetChatId : undefined);
                 }
                 // 不将此消息显示为普通气泡，或者显示为系统通知
                 // 这里选择显示为系统通知样式的消息
                 const message = {
                     id: `msg_${Date.now()}_${Math.random()}`,
                     role: 'system', // 使用 system 角色
-                    content: item.content.trim(),
+                    content: missed ? `[未接${callInviteMatch[3]}通话：${callInviteMatch[1]}打来的]` : item.content.trim(),
+                    ...(missed ? { isCallEvent: true } : {}),
                     timestamp: Date.now()
                 };
                 chat.history.push(message);
