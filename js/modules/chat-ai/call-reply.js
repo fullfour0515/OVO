@@ -174,7 +174,10 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
 
     let systemPrompt = `你正在一个名为“404”的线上聊天软件中扮演一个角色，正在与${chat.myName}进行${callType === 'video' ? '视频' : '语音'}通话。请严格遵守以下规则：\n`;
     systemPrompt += `核心规则：\n`;
-    systemPrompt += `A. 当前时间：现在是 ${currentTime}。你应知晓当前时间，但除非对话内容明确相关，否则不要主动提及或评论时间（例如，不要催促我睡觉）。\n`;
+    const callCacheMode = !!window.OvoCacheMode?.enabled();
+    // 缓存友好模式：和文字聊天一样，系统提示词里不放时间，时间挂在每句话末尾的 <current_time> 上
+    if (callCacheMode) systemPrompt += `A. 当前时间：以每条消息末尾 <current_time> 里的时间为准。你应知晓当前时间，但除非对话内容明确相关，否则不要主动提及或评论时间（例如，不要催促我睡觉）。\n`;
+    else systemPrompt += `A. 当前时间：现在是 ${currentTime}。你应知晓当前时间，但除非对话内容明确相关，否则不要主动提及或评论时间（例如，不要催促我睡觉）。\n`;
     if (!db.apiSettings || db.apiSettings.onlineRoleEnabled !== false) {
         systemPrompt += `B. 纯线上互动：这是一个完全虚拟的线上聊天。你扮演的角色和我之间没有任何线下关系。严禁提出任何关于线下见面、现实世界互动或转为其他非本平台联系方式的建议。你必须始终保持在线角色的身份。\n\n`;
     } else {
@@ -269,8 +272,8 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         systemPrompt += `</recent_chat_context>\n\n`;
     }
 
-    // 缓存友好模式：通话开始后第一次拼好的这一大段（时间、世界书、人设、天气、记忆、通话前聊天）整通电话不再变，
-    // 不然时间每分钟一变、向量记忆每句一变，系统提示词开头就对不上，整通电话缓存全 miss。
+    // 缓存友好模式：通话开始后第一次拼好的这一大段（世界书、人设、天气、记忆、通话前聊天）整通电话不再变，
+    // 不然向量记忆每句一变，系统提示词开头就对不上，整通电话缓存全 miss。时间不在这里，挂在每句话末尾。
     const callStartedAt = typeof VideoCallModule !== 'undefined' ? VideoCallModule.state?.startTime : null;
     const callCacheKey = window.OvoCacheMode?.enabled() && callStartedAt ? `${chat.id}:${callType}:${callStartedAt}` : '';
     if (callCacheKey) {
@@ -348,6 +351,11 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
             }
         }
 
+        // 缓存友好模式：和文字聊天一样，一串连续的你的话只在最后一句末尾挂 <current_time>，用那句话说出的时间
+        const nextCallMsg = callContext[idx + 1];
+        if (callCacheMode && msg.role === 'user' && msg.timestamp && !(nextCallMsg && nextCallMsg.role === 'user')) {
+            content += `\n\n${window.OvoCacheMode.timeTag(msg.timestamp, chat)}`;
+        }
         // 在最后一条用户消息上附加摄像头截图
         const isLastUserMsg = msg.role === 'user' && idx === callContext.length - 1;
         if (isLastUserMsg && capturedFrame && realCameraActive) {
