@@ -133,6 +133,8 @@ async function readCallStreamResponse(response, provider) {
     return text;
 }
 
+const OVO_CALL_PROMPT_BASE = new Map();
+
 async function getCallReply(chat, callType, callContext, onStreamUpdate, options = {}) {
     const callFeature = typeof VideoCallModule !== 'undefined' && VideoCallModule.state.realCameraActive && VideoCallModule.state.lastCapturedFrame ? 'callVision' : 'call';
     let apiConfig = typeof getApiConfigForFeature === 'function' ? getApiConfigForFeature(callFeature, db.apiSettings, chat) : db.apiSettings;
@@ -267,6 +269,16 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         systemPrompt += `</recent_chat_context>\n\n`;
     }
 
+    // 缓存友好模式：通话开始后第一次拼好的这一大段（时间、世界书、人设、天气、记忆、通话前聊天）整通电话不再变，
+    // 不然时间每分钟一变、向量记忆每句一变，系统提示词开头就对不上，整通电话缓存全 miss。
+    const callStartedAt = typeof VideoCallModule !== 'undefined' ? VideoCallModule.state?.startTime : null;
+    const callCacheKey = window.OvoCacheMode?.enabled() && callStartedAt ? `${chat.id}:${callType}:${callStartedAt}` : '';
+    if (callCacheKey) {
+        const frozen = OVO_CALL_PROMPT_BASE.get(chat.id);
+        if (frozen && frozen.key === callCacheKey) systemPrompt = frozen.text;
+        else OVO_CALL_PROMPT_BASE.set(chat.id, { key: callCacheKey, text: systemPrompt });
+    }
+
     systemPrompt += `【重要规则】\n`;
     systemPrompt += `1. 这是实时通话，请保持口语化，模拟真人的说话习惯，语气自然。\n`;  
     systemPrompt += `${callType === 'video' ? '你需要同时描述画面/环境音和你的语音内容。' : '你需要描述环境音和你的语音内容。'}\n`;
@@ -350,6 +362,8 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
             messages.push({role, content});
         }
     });
+    // 通话里最后一句话：这次请求在它后面打缓存断点，下一句就能读到前面整段通话
+    const lastCallMessage = messages.length > 1 ? messages[messages.length - 1] : null;
 
     // 刚接通还没人说话时，补一句接通提示让他先开口（有的接口不允许第一条就是他的）
     if (!messages.some(m => m.role === 'user')) {
@@ -412,6 +426,10 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         chat._cotTagEnd = activeCotRuntime.tagMode === 'on' ? activeCotRuntime.tagEnd : '';
     }
     const outgoingMessages = normalizeMessagesForProvider(configuredMessages, provider);
+    if (window.OvoCacheMode?.enabled() && lastCallMessage && outgoingMessages.length === configuredMessages.length) {
+        const at = configuredMessages.indexOf(lastCallMessage);
+        if (at > 0) window.OvoCacheMode.markHistory(outgoingMessages[at]);
+    }
     let requestBody = {
         model: model,
         messages: outgoingMessages,
