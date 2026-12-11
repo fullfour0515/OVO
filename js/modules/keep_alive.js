@@ -666,6 +666,7 @@ window.KeepAliveModule = {
 
     installInitialPlayHandler() {
         this.clearInitialPlayHandler();
+        this.initialPlayPending = false;
         this.initialPlayHandler = async event => {
             if (!db.keepAliveAudioEnabled || !db.keepAliveAudioSrc) {
                 this.clearInitialPlayHandler();
@@ -673,8 +674,22 @@ window.KeepAliveModule = {
             }
             // 播放器自身和开关拥有各自的直接处理器，避免“点暂停后冒泡又播放”。
             if (event.target && event.target.closest && event.target.closest('#keep-alive-status-indicator, #keep-alive-audio-enabled')) return;
-            const started = await this.playAudio({ userInitiated: true, silentAutoplayFailure: true });
-            if (!started && typeof showToast === 'function') showToast('请点击保活音频的播放按钮开始');
+            // 音乐播放器正占着声音时不算失败，安静等下一次点。
+            if (window.MusicPlayer?.holdsMedia()) return;
+            // 一次点击会同时来 touchend 和 click，正在试的时候不再叠一次。
+            if (this.initialPlayPending) return;
+            this.initialPlayPending = true;
+            let started = false;
+            try {
+                started = await this.playAudio({ userInitiated: true, silentAutoplayFailure: true });
+            } finally {
+                this.initialPlayPending = false;
+            }
+            // 这句提示每次装上只说一遍，不再每点一下屏幕就弹一次。
+            if (!started && !this.initialPlayHintShown && typeof showToast === 'function') {
+                this.initialPlayHintShown = true;
+                showToast('请点击保活音频的播放按钮开始');
+            }
         };
         document.addEventListener('click', this.initialPlayHandler);
         document.addEventListener('touchend', this.initialPlayHandler);

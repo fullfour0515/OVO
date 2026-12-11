@@ -344,6 +344,7 @@ function processToastQueue() {
 
     isToastVisible = true;
     const notification = notificationQueue.shift();
+    currentToastKey = toastDedupeKey(notification);
 
     const toastElement = document.getElementById('toast-notification');
     const avatarEl = toastElement.querySelector('.toast-avatar');
@@ -382,12 +383,23 @@ function processToastQueue() {
         toastElement.classList.remove('show', 'toast-muted');
         setTimeout(() => {
             isToastVisible = false;
+            currentToastKey = null;
             processToastQueue();
         }, 500);
     }, 3000);
 }
 
+// 同一句提示正在显示或已经在排队，就不再重复排一遍（否则连点几下就会一条接一条地闪好久）。
+let currentToastKey = null;
+function toastDedupeKey(notification) {
+    if (typeof notification === 'string') return notification;
+    if (notification && typeof notification === 'object' && !notification.name && notification.text != null) return String(notification.text);
+    return null;
+}
+
 const showToast = (notification) => {
+    const key = toastDedupeKey(notification);
+    if (key !== null && (key === currentToastKey || notificationQueue.some(n => toastDedupeKey(n) === key))) return;
     notificationQueue.push(notification);
     processToastQueue();
 };
