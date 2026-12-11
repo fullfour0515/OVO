@@ -919,17 +919,26 @@ async function handleRegenerate() {
         return;
     }
 
-    let lastUserMessageIndex = -1;
+    // 回复后面可能还挂着几条看不见的 user 记录（工具记录、系统通知、状态标记之类）。
+    // 先找最后一条看得见的回复；它后面要是只有这类隐形记录，就照样能重回，不再说「尚未回复」。
+    const isVisibleReply = m => m && m.role === 'assistant' && !m.isThinking && m.type !== 'mcp_activity';
+    const looksHidden = m => !!(m && (m.type === 'mcp_activity' || m.excludeFromContext || m.hiddenFromDisplay || m.isReminderMsg || m.isHidden
+        || /^\s*\[(?:system:|系统情景通知：|avatar-action:)[\s\S]*\]\s*$|^\s*\[[^\]]*更新状态为：[^\]]*\]\s*$/.test(String(m.content || ''))));
+    let replyIndex = -1;
     for (let i = chat.history.length - 1; i >= 0; i--) {
+        if (isVisibleReply(chat.history[i])) { replyIndex = i; break; }
+    }
+    const userAfterReply = replyIndex >= 0 && chat.history.slice(replyIndex + 1).some(m => m && m.role === 'user' && !looksHidden(m));
+    let lastUserMessageIndex = -1;
+    for (let i = replyIndex - 1; i >= 0; i--) {
         const m = chat.history[i];
-        if (m.role === 'user' || (m.isNodeBoundary && m.nodeAction === 'start')) {
-            lastUserMessageIndex = i;
-            break;
-        }
+        if (m && (m.role === 'user' || (m.isNodeBoundary && m.nodeAction === 'start'))) { lastUserMessageIndex = i; break; }
     }
 
-    if (lastUserMessageIndex === -1 || lastUserMessageIndex === chat.history.length - 1) {
-        showToast('AI尚未回复，无法重新生成。');
+    if (replyIndex === -1 || userAfterReply || lastUserMessageIndex === -1) {
+        const tail = chat.history[chat.history.length - 1] || {};
+        console.warn('[Regenerate] 找不到可重回的回复', { replyIndex, lastUserMessageIndex, length: chat.history.length, tail });
+        showToast(`AI尚未回复，无法重新生成。（最后一条：${tail.role || '?'}${tail.type ? '/' + tail.type : ''}）`);
         return;
     }
 
