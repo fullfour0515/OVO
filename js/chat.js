@@ -1286,4 +1286,15 @@ async function deleteSelectedStatusSlides() {
     };
     new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     sync();
+    // 消息区被挤矮（输入提示冒出来、底栏面板展开）时，原本停在最底下就继续贴着底，不让最后一条被切半截
+    if (area && typeof ResizeObserver !== 'undefined') {
+        let atBottom = true;
+        area.addEventListener('scroll', () => { atBottom = area.scrollHeight - area.scrollTop - area.clientHeight < 40; }, { passive: true });
+        let lastHeight = area.clientHeight;
+        new ResizeObserver(() => {
+            const height = area.clientHeight;
+            if (height < lastHeight && atBottom) area.scrollTop = area.scrollHeight;
+            lastHeight = height;
+        }).observe(area);
+    }
 })();
