@@ -1277,6 +1277,8 @@ async function deleteSelectedStatusSlides() {
         else el.removeAttribute('data-im-typing');
         // 提示一出现，消息区就被它挤矮一截，最后一条会被切掉半截；原本在底部的话，跟着滚到底
         const shown = el.style.display !== 'none' && el.offsetHeight > 0;
+        // 每次「正在输入」重新冒出来或收起，都把「回复已经开始出来」的标记清掉
+        if (shown !== wasShown) el.removeAttribute('data-im-replying');
         if (shown && !wasShown && area) {
             requestAnimationFrame(() => {
                 if (area.scrollHeight - area.scrollTop - area.clientHeight < el.offsetHeight + 160) area.scrollTop = area.scrollHeight;
@@ -1286,6 +1288,20 @@ async function deleteSelectedStatusSlides() {
     };
     new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     sync();
+    // 他的第一条回复冒出来以后，给提示打上 data-im-replying，主题可以把点点气泡收起来，不再和回复同时挂着。
+    // 只认消息区最底下新加进来的那条他的消息（思考、工具记录不算），整片重画时最后一条是你自己的就不会误判。
+    if (area) {
+        const isReply = node => node && node.nodeType === 1 && node.matches('.message-wrapper.received')
+            && !node.matches('.ovo-think-wrap, .mcp-activity-wrapper');
+        new MutationObserver(records => {
+            if (!el.hasAttribute('data-im-typing') || el.style.display === 'none') return;
+            const wrappers = area.querySelectorAll('.message-wrapper:not(.ovo-think-wrap):not(.mcp-activity-wrapper)');
+            const last = wrappers[wrappers.length - 1];
+            if (!isReply(last)) return;
+            const added = records.some(r => Array.from(r.addedNodes).some(n => n === last || (n.nodeType === 1 && n.contains(last))));
+            if (added) el.setAttribute('data-im-replying', '');
+        }).observe(area, { childList: true, subtree: true });
+    }
     // 点一下「正在输入」：弹出这次回复走到哪一步、等了多久（卡住时好判断卡在哪）
     el.style.cursor = 'pointer';
     el.addEventListener('click', () => {
