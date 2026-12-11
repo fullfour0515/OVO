@@ -5,7 +5,6 @@
 (function () {
     'use strict';
 
-    const MAX_VERSIONS = 20;
     let on = false;
     let busy = false;
 
@@ -33,7 +32,6 @@
             const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
             const at = Number.isInteger(anchor._rollIndex) && anchor._rollIndex <= rolls.length ? anchor._rollIndex : rolls.length;
             if (hasReply(live)) rolls[at] = clone(live);
-            while (rolls.length >= MAX_VERSIONS) rolls.shift();
             anchor._rolls = rolls;
             anchor._rollIndex = rolls.length; // 新回复占的位置
         } catch (error) {
