@@ -1298,6 +1298,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     }
                     // 缓存诊断只比每轮回复的第一次请求，看它和上一轮回复比是从哪里断开的
                     if (!toolTokenRecords.length && window.OvoCacheMode) { try { window.OvoCacheMode.recordRequest(chat.id, toolRequestBody); } catch (error) { /* 诊断失败不影响回复 */ } }
+                    if (!toolTokenRecords.length && chatType === 'private' && window.OvoProactive?.captureRequest) window.OvoProactive.captureRequest(chat, { protocol: toolProtocol === 'anthropic' && provider !== 'gemini' ? 'anthropic' : toolProtocol, body: toolRequestBody });
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
                     let toolResponse;
                     traceStage(`带工具的第 ${toolTokenRecords.length + 1} 轮：等他整轮想完写完（这种不会边想边出字）`);
@@ -1400,6 +1401,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             if (!check.valid) throw new Error('最新轮次保护校验失败：最终请求未以本轮用户消息作为对话触发点');
         }
         if (!isBackground && !isSummary && window.OvoCacheMode) window.OvoCacheMode.recordRequest(chat.id, requestBody);
+        if (!isBackground && !isSummary && chatType === 'private' && window.OvoProactive?.captureRequest) window.OvoProactive.captureRequest(chat, { protocol: preparedRequest.protocol, body: requestBody });
         const sendPrepared = async (targetEndpoint, targetHeaders, targetBody, tokenSettings = apiConfig) => {
             const tokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, targetBody, tokenSettings, {
                 history: historySlice, systemPrompt, scope: isBackground ? 'background' : isSummary ? 'summary' : 'chat', memberId: replyOptions.member?.id || '', roundId: replyTask?.id || ''

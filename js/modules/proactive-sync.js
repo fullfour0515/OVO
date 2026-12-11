@@ -104,13 +104,67 @@
         };
     }
 
+    // ---------- 原样请求（给主动消息读缓存用） ----------
+    // 快照是重新拼的，跟 OVO 真正发出去的请求对不上前缀，读不到缓存。这里把这一轮第一次发给官方的那份请求
+    // 原封不动存下来（工具定义、系统提示、缓存标记、思考设置都不动），接上他这次的回复，单独传给服务器。
+    // 服务器发主动消息时在末尾加一条提示就行，前面整段和聊天时一模一样，能读一小时缓存。
+    // 只存请求体，不存请求头和请求地址（地址里可能带 key），发去哪由服务器自己配。
+    let capturedRequest = null;
+    let requestRouteMissing = false;
+
+    function captureRequest(chat, info) {
+        try {
+            if (!chat || !info || !info.body || !isTarget(chat) || !ready()) return;
+            if (info.protocol !== 'anthropic') { capturedRequest = null; return; }
+            const body = {};
+            Object.keys(info.body).forEach(key => { if (!key.startsWith('__')) body[key] = info.body[key]; });
+            capturedRequest = { chatId: chat.id, json: JSON.stringify(body), capturedAt: Date.now(), json2: '' };
+        } catch (error) {
+            capturedRequest = null;
+            console.warn('[OvoProactive] 存请求失败', error.message);
+        }
+    }
+
+    function attachReply(chat, reply) {
+        if (!capturedRequest || capturedRequest.chatId !== chat.id || !reply) { capturedRequest = null; return; }
+        try {
+            const body = JSON.parse(capturedRequest.json);
+            if (!Array.isArray(body.messages) || !body.messages.length) { capturedRequest = null; return; }
+            body.messages.push({ role: 'assistant', content: [{ type: 'text', text: reply }] });
+            capturedRequest.json2 = JSON.stringify(body);
+            capturedRequest.json = '';
+        } catch (_) { capturedRequest = null; }
+    }
+
+    async function syncRequest(lastMessageAt) {
+        const item = capturedRequest;
+        if (!item || !item.json2 || requestRouteMissing) return;
+        const s = settings();
+        let url;
+        try { url = new URL(s.url); } catch (_) { return; }
+        const payload = '{"chatId":' + JSON.stringify(item.chatId) + ',"protocol":"anthropic"'
+            + ',"capturedAt":' + item.capturedAt + ',"lastMessageAt":' + lastMessageAt + ',"body":' + item.json2 + '}';
+        const headers = { Authorization: 'Bearer ' + s.token, 'Content-Type': 'application/json' };
+        let body = payload;
+        if (typeof CompressionStream !== 'undefined') {
+            body = await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+            headers['Content-Encoding'] = 'gzip';
+        }
+        const response = await fetch(url.href.replace(/\/$/, '') + '/sync-request', { method: 'POST', credentials: 'omit', cache: 'no-store', headers, body });
+        if (response.status === 404) { requestRouteMissing = true; return; } // 服务器还没接这个口，这次打开页面就不再传
+        if (!response.ok) throw new Error(`原样请求同步失败：${response.status}`);
+        if (capturedRequest === item) capturedRequest = null; // 传上去了就不留在内存里
+    }
+
     // 每次回复完成时调用：把这次回复接到快照后面，同步上去
     function afterReply(chat, fullResponse) {
         if (!ready() || !captured || !chat || captured.chatId !== chat.id || !isTarget(chat)) return;
         const reply = stripThinking(fullResponse);
         if (reply) captured.messages.push({ role: 'assistant', content: reply });
         captured.messages = captured.messages.slice(-400);
+        attachReply(chat, reply);
         sync().catch(error => console.warn('[OvoProactive] 同步失败', error.message));
+        syncRequest(Math.min(Date.now(), captured.lastUserAt || Date.now())).catch(error => console.warn('[OvoProactive]', error.message));
     }
 
     function sync() {
@@ -296,5 +350,5 @@
         document.head.appendChild(link);
     }
 
-    window.OvoProactive = { capture, afterReply, sync, pullInbox, settings };
+    window.OvoProactive = { capture, captureRequest, afterReply, sync, pullInbox, settings };
 })();
