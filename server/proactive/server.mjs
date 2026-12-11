@@ -66,6 +66,8 @@ function describeNow(time, timeZone) {
 
 // 主动消息的提示词，{间隔} 会换成距离上次互动多久。OVO 设置里可以改。
 export const DEFAULT_WAKE_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
+// OVO 开着、只是她一阵子没说话时用的那份（面板上是第二个框）
+export const DEFAULT_OPEN_WAKE_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂开着 OVO，但有一阵子没说话了。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
 // 模型没法「不输出」，所以给它一个不发的写法；这句不管提示词怎么改都会带上
 const SKIP_RULE = '（这次发不发由你决定。不想发——生气了、想冷着，或者就是不想——就只输出 [不发]，别的什么都不写；想发就直接写要发的话。）';
 export function isSkip(text) {
@@ -89,6 +91,7 @@ function cleanSettings(value = {}, prev = {}) {
         quietStart: minutesOf(value.quietStart) == null ? '' : value.quietStart,
         quietEnd: minutesOf(value.quietEnd) == null ? '' : value.quietEnd,
         prompt: typeof value.prompt === 'string' ? value.prompt.trim().slice(0, 4000) : '',
+        openPrompt: typeof value.openPrompt === 'string' ? value.openPrompt.trim().slice(0, 4000) : (typeof prev.openPrompt === 'string' ? prev.openPrompt : ''),
         timezone
     };
 }
@@ -129,11 +132,11 @@ export function buildPrompt(state, now, { manual = false, open = false } = {}) {
     const since = open
         ? Math.max(snapshot.lastMessageAt || 0, state.lastProactiveAt || 0)
         : Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
-    const template = settings.prompt || DEFAULT_WAKE_PROMPT;
+    // 关着、开着各一份叫醒的话；手动点试试时她正开着，用开着那份
+    const template = (open || manual) ? (settings.openPrompt || DEFAULT_OPEN_WAKE_PROMPT) : (settings.prompt || DEFAULT_WAKE_PROMPT);
     const lines = [template.split('{间隔}').join(describeGap(now - since))];
     // 手动点「现在发一条试试」时她正开着聊天，别让提示语说反了
-    if (manual) lines.push('（更正：这次是对方在 OVO 里手动点了「现在发一条试试」，她此刻正开着聊天，上面说没打开不准确。）');
-    else if (open) lines.push('（更正：她此刻开着 OVO，只是有一阵子没说话了，上面说没打开不准确。）');
+    if (manual) lines.push('（这次是对方在 OVO 里手动点了「现在发一条试试」。）');
     if (pending.length) lines.push('（你之前主动发的消息对方还没看到，不要重复。）');
     if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
     lines.push(SKIP_RULE);

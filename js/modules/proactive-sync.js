@@ -7,7 +7,8 @@
     const DONE_KEY = 'ovo_proactive_done_v1';
     const CARD_ID = 'ovo-proactive-card';
     const DEFAULT_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
-    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, closedEnabled: true, closedMinutes: 30, openEnabled: true, openMinutes: 60, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, chatId: '' };
+    const DEFAULT_OPEN_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂开着 OVO，但有一阵子没说话了。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
+    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, closedEnabled: true, closedMinutes: 30, openEnabled: true, openMinutes: 60, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, openPrompt: DEFAULT_OPEN_PROMPT, chatId: '' };
     let captured = null;
     let pulling = false;
     let heartbeatTimer = null;
@@ -32,6 +33,7 @@
             silenceMinutes: minutesOr(s.closedMinutes, 30),
             quietStart: s.quietStart || '', quietEnd: s.quietEnd || '',
             prompt: String(s.prompt || '').trim(),
+            openPrompt: String(s.openPrompt || '').trim(),
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei'
         };
     }
@@ -212,7 +214,8 @@
                 <label>每天最多几条<input type="number" data-k="dailyCap" min="0" max="24" value="${escapeAttr(s.dailyCap)}"></label>
                 <label>免打扰开始<input type="time" data-k="quietStart" value="${escapeAttr(s.quietStart)}"></label>
                 <label>免打扰结束<input type="time" data-k="quietEnd" value="${escapeAttr(s.quietEnd)}"></label>
-                <label class="ovo-proactive-wide">叫醒他时说的话（{间隔} 会换成过了多久；他可以选择不发）<textarea data-k="prompt" rows="4">${escapeAttr(s.prompt)}</textarea></label>
+                <label class="ovo-proactive-wide">OVO 关着时叫醒他说的话（{间隔} 会换成过了多久；他可以选择不发）<textarea data-k="prompt" rows="4">${escapeAttr(s.prompt)}</textarea></label>
+                <label class="ovo-proactive-wide">OVO 开着时叫醒他说的话（点「现在发一条试试」也用这份）<textarea data-k="openPrompt" rows="4">${escapeAttr(s.openPrompt)}</textarea></label>
             </div>
             <div class="ovo-proactive-actions">
                 <button type="button" class="btn btn-primary" data-act="save">保存并同步</button>
@@ -241,6 +244,7 @@
             next.openMinutes = minutesOr(next.openMinutes, 60);
             next.dailyCap = Number(next.dailyCap) || 0;
             if (!next.prompt) next.prompt = DEFAULT_PROMPT;
+            if (!next.openPrompt) next.openPrompt = DEFAULT_OPEN_PROMPT;
             saveSettings(next);
             return next;
         };

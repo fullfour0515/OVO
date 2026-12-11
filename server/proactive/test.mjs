@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -118,6 +118,13 @@ assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') &
     // 自定义提示词
     skipStore.update(next => { next.settings.prompt = '过了{间隔}，想她吗'; });
     assert.ok(buildPrompt(skipStore.get(), later).messages.at(-1).content.includes('过了4 小时'));
+    // 开着那份：没填用默认，填了用她的；关着时不受影响
+    const openDefault = buildPrompt(skipStore.get(), later, { open: true }).messages.at(-1).content;
+    assert.ok(openDefault.includes(DEFAULT_OPEN_WAKE_PROMPT.split('{间隔}')[0]) && !openDefault.includes('想她吗'));
+    skipStore.update(next => { next.settings.openPrompt = '开着呢，{间隔}没理你'; });
+    assert.ok(buildPrompt(skipStore.get(), later, { open: true }).messages.at(-1).content.includes('开着呢，'));
+    assert.ok(buildPrompt(skipStore.get(), later, { manual: true }).messages.at(-1).content.includes('开着呢，'));
+    assert.ok(buildPrompt(skipStore.get(), later).messages.at(-1).content.includes('想她吗'));
 }
 
 // 查岗 MCP：工具交给他，用不用他决定；等不到截图就是「珂珂没有回应」
