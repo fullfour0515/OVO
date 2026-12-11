@@ -359,7 +359,8 @@
     }
 
     function bindSwipe(area) {
-        const EDGE = 24, LOCK = 10, GO = 70;
+        // 轻推就走：位移过 45px，或松手前那一下速度够快（0.3px/ms，大约一个轻甩）都算翻
+        const EDGE = 24, LOCK = 8, GO = 45, FLICK = 0.3;
         let g = null;
         const setX = (nodes, x, ease) => nodes.forEach(n => {
             n.style.transition = ease ? `transform ${ease}ms cubic-bezier(.2,.7,.2,1), opacity ${ease}ms ease` : 'none';
@@ -380,7 +381,7 @@
             if (!id) return;
             const turn = turns().find(s => pager ? s.anchor.id === pager.dataset.anchor : s.live.some(m => m && m.id === id));
             if (!turn) return;
-            g = { x: t.clientX, y: t.clientY, at: Date.now(), turn, nodes: turnNodes(area, turn), dx: 0, lock: '' };
+            g = { x: t.clientX, y: t.clientY, at: Date.now(), turn, nodes: turnNodes(area, turn), dx: 0, lock: '', track: [{ x: t.clientX, at: performance.now() }], frame: 0 };
         }, { passive: true });
 
         area.addEventListener('touchmove', event => {
@@ -390,20 +391,29 @@
             const dx = t.clientX - g.x, dy = t.clientY - g.y;
             if (!g.lock) {
                 if (Math.hypot(dx, dy) < LOCK) return;
-                g.lock = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
+                g.lock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
                 if (g.lock === 'y') { g = null; return; }
+                g.nodes.forEach(n => { n.style.willChange = 'transform'; });
             }
             if (event.cancelable) event.preventDefault();
+            const now = performance.now();
+            g.track.push({ x: t.clientX, at: now });
+            while (g.track.length > 2 && now - g.track[0].at > 100) g.track.shift();
             const can = dx < 0 ? g.turn.current < g.turn.total - 1 : g.turn.current > 0;
             g.dx = can ? dx : dx * 0.25;
             g.can = can;
-            setX(g.nodes, g.dx, 0);
+            if (!g.frame) g.frame = requestAnimationFrame(() => { if (g) { g.frame = 0; setX(g.nodes, g.dx, 0); } });
         }, { passive: false });
 
         const end = () => {
             if (!g) return;
-            const { nodes, turn, dx, can } = g;
-            const fast = Math.abs(dx) / Math.max(1, Date.now() - g.at) > 0.6 && Math.abs(dx) > 30;
+            if (!g.lock) { g = null; return; }
+            const { nodes, turn, dx, can, track } = g;
+            if (g.frame) cancelAnimationFrame(g.frame);
+            const first = track[0], last = track[track.length - 1];
+            const v = (last.x - first.x) / Math.max(1, last.at - first.at);
+            const fast = Math.abs(v) > FLICK && Math.sign(v) === Math.sign(dx) && Math.abs(dx) > 12;
+            nodes.forEach(n => { n.style.willChange = ''; });
             g = null;
             if (!can || !(Math.abs(dx) > GO || fast)) { setX(nodes, 0, 200); setTimeout(() => clear(nodes), 220); return; }
             if (typeof isGenerating !== 'undefined' && isGenerating) {
@@ -414,7 +424,7 @@
             }
             const dir = dx < 0 ? -1 : 1;
             const width = area.clientWidth;
-            setX(nodes, dir * width, 150);
+            setX(nodes, dir * width, 120);
             const pager = area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(turn.anchor.id)}"]`);
             const pagerTop = pager ? pager.getBoundingClientRect().top : null;
             setTimeout(() => {
@@ -432,7 +442,7 @@
                 void area.offsetHeight;
                 setX(fresh, 0, 220);
                 setTimeout(() => clear(fresh), 240);
-            }, 150);
+            }, 120);
         };
         area.addEventListener('touchend', end, { passive: true });
         area.addEventListener('touchcancel', () => { if (g) { const n = g.nodes; setX(n, 0, 180); setTimeout(() => clear(n), 200); g = null; } }, { passive: true });

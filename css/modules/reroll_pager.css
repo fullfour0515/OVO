@@ -55,6 +55,10 @@ body.ovo-roll-white .ovo-roll-pager {
 }
 body.ovo-roll-white .ovo-roll-pager button:active:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
 
+/* 翻页器亮着时，回复气泡上的横向手势交给左右滑动翻页，浏览器只管竖着滚：
+   不然一斜手系统先开始滚动，横滑就会粘手 */
+body.ovo-roll-on #message-area > .message-wrapper { touch-action: pan-y; }
+
 /* 换成短的那版时垫在最底下的空白，见 reroll-pager.js holdPager */
 .ovo-roll-spacer { flex-shrink: 0; pointer-events: none; }
 
