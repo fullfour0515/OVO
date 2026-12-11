@@ -1,6 +1,6 @@
 // 重roll 多版本：每次重新生成前，把当前这版回复（连思考、token 记录一起）存到这一轮用户消息的 _rolls 里，
 // 新回复成为新的一版。双击聊天区，每一轮有多个版本的回复，在 token 标签旁边出现「‹ 2/3 ›」，
-// 哪一轮都能翻，已经往下聊了也能换回去；再双击收起。
+// 哪一轮都能翻，已经往下聊了也能换回去；翻页器亮着时也能在那一轮回复上左右滑着翻；再双击收起。
 // 只有正在显示的那一版留在聊天记录里，所以进上下文的永远是你选中的那一版。
 (function () {
     'use strict';
@@ -349,6 +349,95 @@
         }).observe(area, { childList: true, subtree: true });
     }
 
+    // ---------- 左右滑动翻页（翻页器亮着的时候） ----------
+    // 在有多个版本的那一轮回复上横着滑：跟手走，往左滑够远换下一版、往右换上一版，新的一版从另一边滑进来。
+    // 没有下一版时只拉得动一点点，松手弹回。竖着划照常滚动；靠屏幕左边缘起手的留给系统返回手势。
+
+    function turnNodes(area, turn) {
+        const ids = new Set(turn.live.map(m => m && m.id).filter(Boolean));
+        return [...area.children].filter(n => n.classList.contains('message-wrapper') && ids.has(n.dataset?.id));
+    }
+
+    function bindSwipe(area) {
+        const EDGE = 24, LOCK = 10, GO = 70;
+        let g = null;
+        const setX = (nodes, x, ease) => nodes.forEach(n => {
+            n.style.transition = ease ? `transform ${ease}ms cubic-bezier(.2,.7,.2,1), opacity ${ease}ms ease` : 'none';
+            n.style.transform = x ? `translateX(${x}px)` : '';
+            n.style.opacity = x ? String(Math.max(0.35, 1 - Math.abs(x) / (area.clientWidth * 1.2))) : '';
+        });
+        const clear = nodes => setTimeout(() => nodes.forEach(n => { n.style.transition = ''; n.style.transform = ''; n.style.opacity = ''; }), 0);
+
+        area.addEventListener('touchstart', event => {
+            g = null;
+            if (!on || busy || event.touches.length !== 1) return;
+            const t = event.touches[0];
+            if (t.clientX < EDGE) return;
+            if (event.target.closest?.('input, textarea, select, [contenteditable="true"], pre, table, .ovo-tk-mask')) return;
+            const wrapper = event.target.closest?.('.message-wrapper');
+            const pager = event.target.closest?.('.ovo-roll-pager');
+            const id = wrapper?.dataset?.id;
+            if (!id) return;
+            const turn = turns().find(s => pager ? s.anchor.id === pager.dataset.anchor : s.live.some(m => m && m.id === id));
+            if (!turn) return;
+            g = { x: t.clientX, y: t.clientY, at: Date.now(), turn, nodes: turnNodes(area, turn), dx: 0, lock: '' };
+        }, { passive: true });
+
+        area.addEventListener('touchmove', event => {
+            if (!g) return;
+            const t = event.touches[0];
+            if (!t || event.touches.length !== 1) { const n = g.nodes; setX(n, 0, 180); setTimeout(() => clear(n), 200); g = null; return; }
+            const dx = t.clientX - g.x, dy = t.clientY - g.y;
+            if (!g.lock) {
+                if (Math.hypot(dx, dy) < LOCK) return;
+                g.lock = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'x' : 'y';
+                if (g.lock === 'y') { g = null; return; }
+            }
+            if (event.cancelable) event.preventDefault();
+            const can = dx < 0 ? g.turn.current < g.turn.total - 1 : g.turn.current > 0;
+            g.dx = can ? dx : dx * 0.25;
+            g.can = can;
+            setX(g.nodes, g.dx, 0);
+        }, { passive: false });
+
+        const end = () => {
+            if (!g) return;
+            const { nodes, turn, dx, can } = g;
+            const fast = Math.abs(dx) / Math.max(1, Date.now() - g.at) > 0.6 && Math.abs(dx) > 30;
+            g = null;
+            if (!can || !(Math.abs(dx) > GO || fast)) { setX(nodes, 0, 200); setTimeout(() => clear(nodes), 220); return; }
+            if (typeof isGenerating !== 'undefined' && isGenerating) {
+                setX(nodes, 0, 200);
+                setTimeout(() => clear(nodes), 220);
+                if (typeof showToast === 'function') showToast('正在回复，等它说完再换');
+                return;
+            }
+            const dir = dx < 0 ? -1 : 1;
+            const width = area.clientWidth;
+            setX(nodes, dir * width, 150);
+            const pager = area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(turn.anchor.id)}"]`);
+            const pagerTop = pager ? pager.getBoundingClientRect().top : null;
+            setTimeout(() => {
+                switchTo(turn.anchor.id, turn.current - dir, pagerTop);
+                // 没换成（数据对不上之类）就把原来那版拉回来
+                const stale = nodes.filter(n => n.isConnected);
+                if (stale.length) { setX(stale, 0, 200); setTimeout(() => clear(stale), 220); }
+                const chat = currentChat();
+                const index = (chat?.history || []).findIndex(m => m.id === turn.anchor.id);
+                const now = index >= 0 ? turnState(chat, index) : null;
+                if (!now) return;
+                const fresh = turnNodes(area, now);
+                setX(fresh, -dir * width * 0.45, 0);
+                fresh.forEach(n => { n.style.opacity = '0'; });
+                void area.offsetHeight;
+                setX(fresh, 0, 220);
+                setTimeout(() => clear(fresh), 240);
+            }, 150);
+        };
+        area.addEventListener('touchend', end, { passive: true });
+        area.addEventListener('touchcancel', () => { if (g) { const n = g.nodes; setX(n, 0, 180); setTimeout(() => clear(n), 200); g = null; } }, { passive: true });
+    }
+
     // ---------- 美化里的日夜开关：关是黑色翻页器，开是白色 ----------
 
     const COLOR_KEY = 'ovoRollPagerWhite';
@@ -387,6 +476,7 @@
             document.head.appendChild(link);
         }
         bindDoubleTap(area);
+        bindSwipe(area);
         // 离开聊天室就收起
         const screen = document.getElementById('chat-room-screen');
         if (screen) new MutationObserver(() => { if (on && !screen.classList.contains('active')) toggle(); }).observe(screen, { attributes: true, attributeFilter: ['class'] });
