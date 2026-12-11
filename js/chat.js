@@ -1258,3 +1258,16 @@ async function deleteSelectedStatusSlides() {
     overlay.classList.remove('visible');
     showToast(`已删除 ${deletedCount} 条状态栏`);
 }
+
+// 给对话框美化用：真在"正在输入"时给 #typing-indicator 打上 data-im-typing，
+// 断网、恢复中这类提示不打，主题就能分开画（输入中画成点点气泡，提示照常显示文字）。
+(function markTypingIndicator() {
+    const el = document.getElementById('typing-indicator');
+    if (!el || typeof MutationObserver === 'undefined') return;
+    const sync = () => {
+        if (/正在输入中|正在回复/.test(el.textContent || '')) el.setAttribute('data-im-typing', '');
+        else el.removeAttribute('data-im-typing');
+    };
+    new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true });
+    sync();
+})();
