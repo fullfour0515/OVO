@@ -85,7 +85,42 @@
     window.addEventListener('pagehide', flushSave);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 
-    function switchTo(anchorId, target) {
+    // 底部留白：最后一轮换成短的那版时，页面变短，浏览器会把滚动位置往回夹，整屏往下掉一截。
+    // 垫一块空白在最底下，让翻页器能留在原地；有新消息进来或整页重画时自动撤掉。
+    function room(area) {
+        let spacer = area.querySelector(':scope > .ovo-roll-spacer');
+        if (!spacer) {
+            spacer = document.createElement('div');
+            spacer.className = 'ovo-roll-spacer';
+            spacer.setAttribute('aria-hidden', 'true');
+            area.appendChild(spacer);
+        }
+        return spacer;
+    }
+    function dropSpacer(area) {
+        area?.querySelectorAll(':scope > .ovo-roll-spacer').forEach(n => n.remove());
+    }
+
+    // 让刚点的那个翻页器停在手指底下：换完版本后，按它原来在屏幕上的高度把滚动补回去
+    function holdPager(anchorId, top) {
+        const area = document.getElementById('message-area');
+        const pager = area && area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(anchorId)}"]`);
+        if (!pager || top == null) return;
+        const delta = pager.getBoundingClientRect().top - top;
+        if (!delta) return;
+        area.style.scrollBehavior = 'auto';
+        const old = area.querySelector(':scope > .ovo-roll-spacer');
+        const oldRoom = old ? old.offsetHeight : 0;
+        // 先算不垫空白时最多能滚到哪
+        const want = area.scrollTop + delta;
+        const max = area.scrollHeight - oldRoom - area.clientHeight;
+        if (want > max) room(area).style.height = `${Math.ceil(want - max)}px`;
+        else dropSpacer(area);
+        area.scrollTop = want;
+        setTimeout(() => { area.style.scrollBehavior = ''; }, 0);
+    }
+
+    function switchTo(anchorId, target, pagerTop) {
         if (busy) return;
         if (typeof isGenerating !== 'undefined' && isGenerating) {
             if (typeof showToast === 'function') showToast('正在回复，等它说完再换');
@@ -106,6 +141,7 @@
             anchor._rollIndex = target;
             if (currentChatType === 'private' && typeof recalculateChatStatus === 'function') recalculateChatStatus(chat);
             if (!swapTurn(chat, anchorId, dividersBefore)) rerenderKeeping(chat, anchorId, index);
+            holdPager(anchorId, pagerTop);
             scheduleSave(chat);
         } finally {
             busy = false;
@@ -131,7 +167,7 @@
         const firstOf = id => children.findIndex(n => n.dataset?.id === id);
         const lastOf = id => { for (let i = children.length - 1; i >= 0; i--) if (children[i].dataset?.id === id) return i; return -1; };
         const isLead = n => n.classList.contains('time-divider') || n.classList.contains('ovo-context-start');
-        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn';
+        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn' || n.classList.contains('ovo-roll-spacer');
 
         let from = firstOf(anchorId);
         if (from < 0) return false;
@@ -202,13 +238,14 @@
         const pager = document.createElement('span');
         pager.className = 'ovo-roll-pager';
         pager.dataset.anchor = anchorId;
-        pager.innerHTML = '<button type="button" class="ovo-roll-prev" aria-label="上一版">‹</button><span class="ovo-roll-count"></span><button type="button" class="ovo-roll-next" aria-label="下一版">›</button>';
+        const tri = points => `<svg viewBox="0 0 10 12" aria-hidden="true"><polygon points="${points}"/></svg>`;
+        pager.innerHTML = `<button type="button" class="ovo-roll-prev" aria-label="上一版">${tri('9,1 9,11 1,6')}</button><span class="ovo-roll-count"></span><button type="button" class="ovo-roll-next" aria-label="下一版">${tri('1,1 1,11 9,6')}</button>`;
         const step = delta => event => {
             event.stopPropagation();
             const chat = currentChat();
             const index = (chat?.history || []).findIndex(m => m.id === pager.dataset.anchor);
             const s = index >= 0 ? turnState(chat, index) : null;
-            if (s) switchTo(s.anchor.id, s.current + delta);
+            if (s) switchTo(s.anchor.id, s.current + delta, pager.getBoundingClientRect().top);
         };
         pager.querySelector('.ovo-roll-prev').addEventListener('click', step(-1));
         pager.querySelector('.ovo-roll-next').addEventListener('click', step(1));
@@ -262,6 +299,7 @@
     function toggle() {
         on = !on;
         document.body.classList.toggle('ovo-roll-on', on);
+        if (!on) dropSpacer(document.getElementById('message-area'));
         decorate();
     }
 
@@ -300,16 +338,48 @@
         });
         // 聊天重画、token 标签补上、新回复出来时，把翻页器重新挂好
         let pending = 0;
+        const ours = n => n.nodeType === 1 && (n.classList?.contains('ovo-roll-pager') || n.classList?.contains('ovo-roll-spacer'));
         new MutationObserver(records => {
+            // 新消息接在垫的空白后面会隔出一大段空，撤掉空白
+            const spacer = area.querySelector(':scope > .ovo-roll-spacer');
+            if (spacer && spacer !== area.lastElementChild) spacer.remove();
             if (!on || pending) return;
-            if (records.every(r => [...r.addedNodes, ...r.removedNodes].every(n => n.nodeType === 1 && n.classList?.contains('ovo-roll-pager')))) return;
+            if (records.every(r => [...r.addedNodes, ...r.removedNodes].every(ours))) return;
             pending = requestAnimationFrame(() => { pending = 0; decorate(); });
         }).observe(area, { childList: true, subtree: true });
+    }
+
+    // ---------- 美化里的日夜开关：关是黑色翻页器，开是白色 ----------
+
+    const COLOR_KEY = 'ovoRollPagerWhite';
+    function applyColor() {
+        let white = false;
+        try { white = localStorage.getItem(COLOR_KEY) === '1'; } catch (_) {}
+        document.body.classList.toggle('ovo-roll-white', white);
+        return white;
+    }
+    function mountColorSwitch() {
+        const tab = document.getElementById('setting-tab-style');
+        const group = tab && tab.querySelector('.kkt-group');
+        if (!group) return setTimeout(mountColorSwitch, 800);
+        if (document.getElementById('setting-roll-pager-white')) return;
+        const item = document.createElement('div');
+        item.className = 'kkt-item';
+        item.innerHTML = '<label class="kkt-item-label" for="setting-roll-pager-white">翻页器夜间模式（白色）</label><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-roll-pager-white"><span class="kkt-slider"></span></label></div>';
+        group.appendChild(item);
+        const input = item.querySelector('input');
+        input.checked = applyColor();
+        input.addEventListener('change', () => {
+            try { localStorage.setItem(COLOR_KEY, input.checked ? '1' : '0'); } catch (_) {}
+            applyColor();
+        });
     }
 
     function init() {
         const area = document.getElementById('message-area');
         if (!area) return setTimeout(init, 500);
+        applyColor();
+        mountColorSwitch();
         if (!document.querySelector('link[href="css/modules/reroll_pager.css"]')) {
             const link = document.createElement('link');
             link.rel = 'stylesheet';

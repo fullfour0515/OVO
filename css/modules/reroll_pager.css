@@ -4,41 +4,59 @@
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    margin: 2px 0 0 2px;
-    color: rgba(0, 0, 0, 0.45);
-    font-size: 11px;
+    margin: 3px 0 0 2px;
+    color: rgba(0, 0, 0, 0.82);
+    font-size: 14px;
+    font-weight: 600;
     line-height: 1.4;
     white-space: nowrap;
     -webkit-user-select: none;
     user-select: none;
+    filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.45));
     animation: ovoRollIn 0.16s ease;
 }
 
 .ovo-roll-pager button {
-    width: 24px;
-    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 30px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background: none;
     color: inherit;
-    font-size: 17px;
-    line-height: 1;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
 }
 
-.ovo-roll-pager button:active:not(:disabled) { background: rgba(0, 0, 0, 0.06); }
-.ovo-roll-pager button:disabled { opacity: 0.3; cursor: default; }
+.ovo-roll-pager svg {
+    width: 11px;
+    height: 13px;
+    fill: currentColor;
+    pointer-events: none;
+}
+
+.ovo-roll-pager button:active:not(:disabled) { background: rgba(0, 0, 0, 0.08); }
+.ovo-roll-pager button:disabled { opacity: 0.28; cursor: default; }
 
 .ovo-roll-count {
-    min-width: 26px;
+    min-width: 34px;
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
 
-body.night-mode-active .ovo-roll-pager { color: rgba(255, 255, 255, 0.55); }
-body.night-mode-active .ovo-roll-pager button:active:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+/* 美化里的「翻页器夜间模式」：白色 */
+body.ovo-roll-white .ovo-roll-pager {
+    color: rgba(255, 255, 255, 0.92);
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.45));
+}
+body.ovo-roll-white .ovo-roll-pager button:active:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+
+/* 换成短的那版时垫在最底下的空白，见 reroll-pager.js holdPager */
+.ovo-roll-spacer { flex-shrink: 0; pointer-events: none; }
 
 @keyframes ovoRollIn {
     from { opacity: 0; }
