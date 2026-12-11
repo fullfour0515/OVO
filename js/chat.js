@@ -1272,13 +1272,17 @@ async function deleteSelectedStatusSlides() {
     if (!el || typeof MutationObserver === 'undefined') return;
     const area = document.getElementById('message-area');
     let wasShown = false;
+    let wasOn = false;
     const sync = () => {
         if (/正在输入中|正在回复/.test(el.textContent || '')) el.setAttribute('data-im-typing', '');
         else el.removeAttribute('data-im-typing');
         // 提示一出现，消息区就被它挤矮一截，最后一条会被切掉半截；原本在底部的话，跟着滚到底
         const shown = el.style.display !== 'none' && el.offsetHeight > 0;
-        // 每次「正在输入」重新冒出来或收起，都把「回复已经开始出来」的标记清掉
-        if (shown !== wasShown) el.removeAttribute('data-im-replying');
+        // 每次「正在输入」被程序重新打开或关掉，都把「回复已经开始出来」的标记清掉。
+        // 只看程序给的 display，不看实际高度：主题把点点收起来后高度是 0，不能当成「关掉了」再把它放回来。
+        const on = el.style.display !== 'none' && el.style.display !== '';
+        if (on !== wasOn) el.removeAttribute('data-im-replying');
+        wasOn = on;
         if (shown && !wasShown && area) {
             requestAnimationFrame(() => {
                 if (area.scrollHeight - area.scrollTop - area.clientHeight < el.offsetHeight + 160) area.scrollTop = area.scrollHeight;
