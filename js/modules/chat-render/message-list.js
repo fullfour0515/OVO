@@ -317,7 +317,9 @@ function ovoLazyPaintOldBubbles() {
     const wrappers = Array.from(messageArea.children).filter(el => el.classList.contains('message-wrapper'));
     const keepLive = 30;
     wrappers.forEach((el, i) => {
-        if (i >= wrappers.length - keepLive) {
+        // 小苹果思维链标签这类矮条不跳：它们本来就不费排版，跳了以后 iOS 会把伸出框外的部分裁掉，往上翻就看不见了
+        const tiny = el.classList.contains('ovo-think-wrap') || (!el.classList.contains('ovo-lazy-paint') && el.getBoundingClientRect().height < 40);
+        if (tiny || i >= wrappers.length - keepLive) {
             if (el.classList.contains('ovo-lazy-paint')) { el.classList.remove('ovo-lazy-paint'); el.style.containIntrinsicSize = ''; }
             return;
         }
