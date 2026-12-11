@@ -86,6 +86,8 @@
             if (currentChatType === 'private' && typeof recalculateChatStatus === 'function') recalculateChatStatus(chat);
             if (typeof saveCurrentChat === 'function') await saveCurrentChat();
             else if (typeof saveData === 'function') await saveData();
+            // 列表页的预览和时间是从 history 现算的，但换版后没人叫它重画，会一直挂着上一版
+            if (typeof renderChatList === 'function') renderChatList();
             rerenderKeeping(chat, anchorId, index);
         } finally {
             busy = false;
