@@ -1618,6 +1618,7 @@
     font-size: 14px;
     padding: 10px 0;
     display: none;
+    flex-shrink: 0; /* 和消息区同在一个竖排盒子里，消息一多会被压扁 */
 }
 
 /* 加载更多按钮 */
