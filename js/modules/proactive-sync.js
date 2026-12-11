@@ -7,7 +7,7 @@
     const DONE_KEY = 'ovo_proactive_done_v1';
     const CARD_ID = 'ovo-proactive-card';
     const DEFAULT_PROMPT = '[系统通知：距离上次互动已有 {间隔}，珂珂现在没有打开聊天。你可以选择要不要主动发消息，可以说你此刻想说的，可以开启新话题，也可以延续之前的对话说想说的话]';
-    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, chatId: '' };
+    const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, closedEnabled: true, closedMinutes: 30, openEnabled: true, openMinutes: 60, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, chatId: '' };
     let captured = null;
     let pulling = false;
     let heartbeatTimer = null;
@@ -18,9 +18,18 @@
     function saveSettings(value) { localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); }
     function ready(s = settings()) { return s.enabled && s.url && s.token; }
 
+    function minutesOr(value, fallback) {
+        const n = Math.round(Number(value));
+        return Number.isFinite(n) && n > 0 ? n : fallback;
+    }
+
     function serverSettings(s = settings()) {
         return {
-            enabled: !!s.enabled, silenceMinutes: Number(s.silenceMinutes) || 120, dailyCap: Number(s.dailyCap) || 0,
+            enabled: !!s.enabled, dailyCap: Number(s.dailyCap) || 0,
+            // OVO 关着 / 开着各一档：开关 + 多久没动静（分钟）。旧服务端只认 silenceMinutes，先跟着「关着」那档走。
+            closedEnabled: s.closedEnabled !== false, closedMinutes: minutesOr(s.closedMinutes, 30),
+            openEnabled: s.openEnabled !== false, openMinutes: minutesOr(s.openMinutes, 60),
+            silenceMinutes: minutesOr(s.closedMinutes, 30),
             quietStart: s.quietStart || '', quietEnd: s.quietEnd || '',
             prompt: String(s.prompt || '').trim(),
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei'
@@ -198,7 +207,8 @@
                 <label class="ovo-proactive-wide">谁来主动找你<select data-k="chatId"></select></label>
                 <label>服务地址<input type="url" data-k="url" placeholder="https://你的子域名" value="${escapeAttr(s.url)}"></label>
                 <label>Token<input type="password" data-k="token" placeholder="服务器 .env 里的 CLIENT_TOKEN" value="${escapeAttr(s.token)}" autocomplete="off"></label>
-                <label>沉默多久后找你（分钟）<input type="number" data-k="silenceMinutes" min="15" max="2880" value="${escapeAttr(s.silenceMinutes)}"></label>
+                <div class="ovo-proactive-row">OVO 关着时，多久没动静就来找你（分钟）<span class="ovo-proactive-pair"><label class="kkt-switch"><input type="checkbox" data-k="closedEnabled" ${s.closedEnabled !== false ? 'checked' : ''} aria-label="OVO 关着时主动找你"><span class="kkt-slider"></span></label><input type="number" data-k="closedMinutes" min="5" max="2880" value="${escapeAttr(s.closedMinutes)}"></span></div>
+                <div class="ovo-proactive-row">OVO 开着时，多久没动静也来找你（分钟）<span class="ovo-proactive-pair"><label class="kkt-switch"><input type="checkbox" data-k="openEnabled" ${s.openEnabled !== false ? 'checked' : ''} aria-label="OVO 开着时主动找你"><span class="kkt-slider"></span></label><input type="number" data-k="openMinutes" min="5" max="2880" value="${escapeAttr(s.openMinutes)}"></span></div>
                 <label>每天最多几条<input type="number" data-k="dailyCap" min="0" max="24" value="${escapeAttr(s.dailyCap)}"></label>
                 <label>免打扰开始<input type="time" data-k="quietStart" value="${escapeAttr(s.quietStart)}"></label>
                 <label>免打扰结束<input type="time" data-k="quietEnd" value="${escapeAttr(s.quietEnd)}"></label>
@@ -227,7 +237,8 @@
         const read = () => {
             const next = settings();
             card.querySelectorAll('[data-k]').forEach(input => { next[input.dataset.k] = input.type === 'checkbox' ? input.checked : input.value.trim(); });
-            next.silenceMinutes = Number(next.silenceMinutes) || 120;
+            next.closedMinutes = minutesOr(next.closedMinutes, 30);
+            next.openMinutes = minutesOr(next.openMinutes, 60);
             next.dailyCap = Number(next.dailyCap) || 0;
             if (!next.prompt) next.prompt = DEFAULT_PROMPT;
             saveSettings(next);
