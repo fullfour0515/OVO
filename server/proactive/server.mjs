@@ -4,7 +4,8 @@ import { McpClient } from './mcp.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 
 class HttpError extends Error {
     constructor(status, message) { super(message); this.status = status; }
@@ -409,6 +410,110 @@ async function readBody(req, limit = 4 * 1024 * 1024) {
     } catch (_) { throw new HttpError(400, 'JSON 格式无效'); }
 }
 
+// ---------- 备份 ----------
+// OVO 把压缩好的备份切成小片逐片上传（每片带 SHA-256），收齐后拼成 <id>.ee，只留最近几份。
+// 片切得小，是为了不撞反向代理的请求体上限（nginx 默认 1MB）。
+
+export const BACKUP_PART_MAX = 1024 * 1024;
+const BACKUP_MAX_PARTS = 4096;
+
+export class BackupStore {
+    constructor(dir, keep = 10) {
+        this.dir = path.resolve(dir);
+        this.keep = Math.max(1, Math.round(Number(keep) || 10));
+        this.incoming = path.join(this.dir, '.incoming');
+    }
+    static checkId(id) {
+        if (!/^\d{10,16}$/.test(String(id))) throw new HttpError(400, '备份编号无效');
+        return String(id);
+    }
+    list() {
+        let names = [];
+        try { names = fs.readdirSync(this.dir); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        return names.filter(name => /^\d{10,16}\.ee$/.test(name)).map(name => {
+            const id = name.slice(0, -3);
+            return { id, bytes: fs.statSync(path.join(this.dir, name)).size, createdAt: Number(id) };
+        }).sort((a, b) => b.createdAt - a.createdAt);
+    }
+    file(id) {
+        const target = path.join(this.dir, BackupStore.checkId(id) + '.ee');
+        if (!fs.existsSync(target)) throw new HttpError(404, '没有这份备份');
+        return target;
+    }
+    async savePart(id, index, req, sha256) {
+        BackupStore.checkId(id);
+        if (!Number.isInteger(index) || index < 0 || index >= BACKUP_MAX_PARTS) throw new HttpError(400, '分片序号无效');
+        if (!/^[0-9a-f]{64}$/.test(sha256 || '')) throw new HttpError(400, '缺少分片校验值');
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+            size += chunk.length;
+            if (size > BACKUP_PART_MAX) throw new HttpError(413, '分片过大');
+            chunks.push(chunk);
+        }
+        const data = Buffer.concat(chunks);
+        if (createHash('sha256').update(data).digest('hex') !== sha256) throw new HttpError(400, '分片校验失败，请重传');
+        const folder = path.join(this.incoming, id);
+        fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(folder, String(index)), data, { mode: 0o600 });
+        return size;
+    }
+    async finish(id, parts, bytes) {
+        BackupStore.checkId(id);
+        if (!Number.isInteger(parts) || parts < 1 || parts > BACKUP_MAX_PARTS) throw new HttpError(400, '分片数量无效');
+        const folder = path.join(this.incoming, id);
+        let total = 0;
+        for (let i = 0; i < parts; i++) {
+            try { total += fs.statSync(path.join(folder, String(i))).size; }
+            catch (_) { throw new HttpError(400, `缺第 ${i + 1} 片，请重新备份`); }
+        }
+        if (total !== bytes) throw new HttpError(400, '总大小对不上，请重新备份');
+        const target = path.join(this.dir, id + '.ee');
+        const temporary = target + '.tmp';
+        const out = fs.createWriteStream(temporary, { mode: 0o600 });
+        for (let i = 0; i < parts; i++) await pipeline(fs.createReadStream(path.join(folder, String(i))), out, { end: false });
+        await new Promise((resolve, reject) => out.end(error => error ? reject(error) : resolve()));
+        fs.renameSync(temporary, target);
+        fs.rmSync(folder, { recursive: true, force: true });
+        this.prune();
+        return { id, bytes: total };
+    }
+    prune(now = Date.now()) {
+        for (const item of this.list().slice(this.keep)) fs.rmSync(path.join(this.dir, item.id + '.ee'), { force: true });
+        let stale = [];
+        try { stale = fs.readdirSync(this.incoming); } catch (_) {}
+        for (const name of stale) {
+            const folder = path.join(this.incoming, name);
+            try { if (now - fs.statSync(folder).mtimeMs > 86400000) fs.rmSync(folder, { recursive: true, force: true }); } catch (_) {}
+        }
+    }
+}
+
+async function handleBackup(req, res, route, backups, reply) {
+    if (!backups) throw new HttpError(404, '服务器没开备份');
+    if (req.method === 'GET' && route === '/backups') return reply(200, { items: backups.list(), keep: backups.keep });
+    const download = route.match(/^\/backup\/(\d{10,16})$/);
+    if (req.method === 'GET' && download) {
+        const file = backups.file(download[1]);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', fs.statSync(file).size);
+        res.writeHead(200);
+        await pipeline(fs.createReadStream(file), res);
+        return;
+    }
+    const part = route.match(/^\/backup\/(\d{10,16})\/part\/(\d{1,4})$/);
+    if (req.method === 'POST' && part) {
+        const sha = new URL(req.url, 'http://localhost').searchParams.get('sha256');
+        return reply(200, { ok: true, bytes: await backups.savePart(part[1], Number(part[2]), req, sha) });
+    }
+    const done = route.match(/^\/backup\/(\d{10,16})\/done$/);
+    if (req.method === 'POST' && done) {
+        const body = await readBody(req);
+        return reply(200, await backups.finish(done[1], Number(body.parts), Number(body.bytes)));
+    }
+    throw new HttpError(404, '接口不存在');
+}
+
 export function createProactiveServer(context) {
     const { clientToken, allowedOrigins, store } = context;
     if (typeof clientToken !== 'string' || clientToken.length < 32) throw new Error('CLIENT_TOKEN 至少 32 个字符');
@@ -450,6 +555,7 @@ export function createProactiveServer(context) {
             }
             if (!authorized(req, clientToken)) throw new HttpError(401, 'Token 无效');
             const route = new URL(req.url, 'http://localhost').pathname;
+            if (route === '/backups' || route.startsWith('/backup/')) return await handleBackup(req, res, route, context.backups, reply);
             if (req.method === 'GET' && route === '/status') return reply(200, status());
             if (req.method === 'GET' && route === '/inbox') return reply(200, { items: store.get().inbox || [] });
             if (req.method !== 'POST') throw new HttpError(404, '接口不存在');

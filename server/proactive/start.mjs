@@ -1,4 +1,5 @@
-import { createProactiveServer, JsonStateStore, startWakeLoop } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, startWakeLoop } from './server.mjs';
+import path from 'node:path';
 
 const env = process.env;
 for (const key of ['PORT', 'CLIENT_TOKEN', 'ALLOWED_ORIGINS']) if (!env[key]) throw new Error(`缺少 ${key}，请检查 .env`);
@@ -21,6 +22,9 @@ const config = {
     presenceGraceMinutes: Number(env.PRESENCE_GRACE_MINUTES || 10)
 };
 const store = new JsonStateStore(env.DATA_FILE || './data/state.json');
-const server = createProactiveServer({ ...config, store });
+// OVO 备份：默认放在状态文件旁边的 backups 文件夹，留最近 BACKUP_KEEP 份
+const dataFile = env.DATA_FILE || './data/state.json';
+const backups = new BackupStore(env.BACKUP_DIR || path.join(path.dirname(dataFile), 'backups'), Number(env.BACKUP_KEEP || 10));
+const server = createProactiveServer({ ...config, store, backups });
 server.listen(port, env.HOST || '127.0.0.1', () => console.log(`OVO 主动消息服务已启动（端口 ${port}），请通过 HTTPS 反向代理访问。`));
 startWakeLoop({ ...config, store });

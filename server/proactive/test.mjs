@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -209,6 +209,43 @@ assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer 
     assert.equal(whyNot(mk(31, 90), now, context), ''); // 关了 31 分钟
     assert.equal(whyNot(mk(0, 90, { openEnabled: false }), now, context), 'OVO 开着（开着时主动已关）');
     assert.equal(whyNot(mk(90, 90, { closedEnabled: false }), now, context), 'OVO 没开着（关着时主动已关）');
+}
+// 备份：分片上传 → 拼好 → 列表 → 下载，坏片拒收，只留最近几份
+{
+    const { createHash } = await import('node:crypto');
+    const backups = new BackupStore(path.join(dir, 'backups'), 2);
+    const bserver = createProactiveServer({ ...context, backups });
+    await new Promise(resolve => bserver.listen(0, '127.0.0.1', resolve));
+    const bbase = `http://127.0.0.1:${bserver.address().port}`;
+    const auth = { Authorization: 'Bearer ' + context.clientToken, Origin: 'https://example.github.io' };
+    const sha = buf => createHash('sha256').update(buf).digest('hex');
+    const upload = async (id, data, partSize) => {
+        let parts = 0;
+        for (let i = 0; i * partSize < data.length; i++, parts++) {
+            const piece = data.subarray(i * partSize, (i + 1) * partSize);
+            const r = await fetch(`${bbase}/backup/${id}/part/${i}?sha256=${sha(piece)}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/octet-stream' }, body: piece });
+            assert.equal(r.status, 200);
+        }
+        return fetch(`${bbase}/backup/${id}/done`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ parts, bytes: data.length }) });
+    };
+    const data = Buffer.from(Array.from({ length: 2500 }, (_, i) => i % 251));
+    const id1 = String(Date.now() - 3000), id2 = String(Date.now() - 2000), id3 = String(Date.now() - 1000);
+    assert.equal((await upload(id1, data, 1000)).status, 200);
+    const back = Buffer.from(await (await fetch(`${bbase}/backup/${id1}`, { headers: auth })).arrayBuffer());
+    assert.ok(back.equals(data));
+    // 坏片
+    const bad = await fetch(`${bbase}/backup/${id2}/part/0?sha256=${'0'.repeat(64)}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/octet-stream' }, body: data });
+    assert.equal(bad.status, 400);
+    // 少片
+    const missing = await fetch(`${bbase}/backup/${id2}/done`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ parts: 3, bytes: 2500 }) });
+    assert.equal(missing.status, 400);
+    assert.equal((await upload(id2, data, 1000)).status, 200);
+    assert.equal((await upload(id3, data, 1000)).status, 200);
+    const list = await (await fetch(`${bbase}/backups`, { headers: auth })).json();
+    assert.deepEqual(list.items.map(item => item.id), [id3, id2]);
+    assert.equal((await fetch(`${bbase}/backup/${id1}`, { headers: auth })).status, 404);
+    assert.equal((await fetch(`${bbase}/backups`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+    bserver.close();
 }
 server.close();
 console.log('全部通过');
