@@ -1,5 +1,16 @@
 const OVO_REPLY_IDLE_TIMEOUT_MS = 90 * 1000;
 const OVO_REPLY_TOTAL_TIMEOUT_MS = 10 * 60 * 1000;
+// 带工具的回合不流式，整轮想完写完才一次性回来，中间一个字节都没有，所以单独放宽
+const OVO_TOOL_ROUND_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+// 回复走到哪一步了。点「正在输入」小气泡会弹出来，卡住的时候好看卡在哪
+function markReplyStage(text, reset = false) {
+    try {
+        const now = Date.now();
+        const prev = reset ? null : window.__ovoReplyStage;
+        window.__ovoReplyStage = { ...(prev || {}), text, at: now, startedAt: (prev && prev.startedAt) || now, done: false };
+    } catch (_) { /* 诊断不影响回复 */ }
+}
 
 // Shared by request sending and token preview; preserve the existing filtering and serialization order.
 function getChatRequestHistory(chat, chatType = 'private') {
@@ -560,6 +571,8 @@ function mergeToolTokenRecords(records) {
 }
 
 async function getAiReply(chatId, chatType, isBackground = false, isSummary = false, isCharBlockedMonologue = false, isPhoneControlRevokeAttempt = false, replyOptions = {}) {
+    const traceStage = (text, reset = false) => { if (!isBackground && !isSummary) markReplyStage(text, reset); };
+    traceStage('准备中', true);
     if (isBackground && window.StorageSaveHealth?.canRunBackground() === false) return false;
     if (window.StatusStorage?.isChatLocked(chatType, chatId)) {
         if (!isBackground) showToast('此会话正在整理状态栏数据，请在操作完成后再调用');
@@ -662,10 +675,11 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         timeoutError.name = 'TimeoutError';
         requestAbortController.abort(timeoutError);
     };
-    const touchReplyProgress = () => {
+    const touchReplyProgress = (idleMs = OVO_REPLY_IDLE_TIMEOUT_MS) => {
+        if (!isBackground && !isSummary && window.__ovoReplyStage) window.__ovoReplyStage.lastDataAt = Date.now();
         if (!replyWatchdogStarted || !requestAbortController || requestAbortController.signal.aborted) return;
         clearTimeout(replyIdleTimer);
-        replyIdleTimer = setTimeout(() => abortForTimeout('回复连接长时间没有返回数据'), OVO_REPLY_IDLE_TIMEOUT_MS);
+        replyIdleTimer = setTimeout(() => abortForTimeout('回复连接长时间没有返回数据'), idleMs);
     };
     const startReplyWatchdog = () => {
         if (replyWatchdogStarted || !requestAbortController) return;
@@ -674,6 +688,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         replyTotalTimer = setTimeout(() => abortForTimeout('本次回复调用时间过长'), OVO_REPLY_TOTAL_TIMEOUT_MS);
     };
     const stopReplyWatchdog = () => {
+        if (!isBackground && !isSummary && window.__ovoReplyStage) window.__ovoReplyStage.done = true;
         clearTimeout(replyIdleTimer);
         clearTimeout(replyTotalTimer);
         replyIdleTimer = null;
@@ -806,6 +821,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
 
         let weatherText = '';
         if (chatType === 'private' && window.WeatherService) {
+            traceStage('查天气');
             const charWeather = await window.WeatherService.getCharacterWeatherPrompt(chat);
             const userWeather = await window.WeatherService.getUserWeatherPrompt(chat);
             if (charWeather || userWeather) {
@@ -825,10 +841,12 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         if (chatType === 'private') {
             if (!isSummary && window.Moments && typeof window.Moments.prepareForChat === 'function') {
                 const lastUserText = [...historySlice].reverse().find(message => message.role === 'user')?.content || '';
+                traceStage('看朋友圈');
                 await window.Moments.prepareForChat(chat, lastUserText, isBackground);
             }
             if (chat.memoryMode === 'vector' && typeof prepareVectorMemoryContext === 'function') {
                 try {
+                    traceStage('查向量记忆');
                     await prepareVectorMemoryContext(chat);
                 } catch (error) {
                     console.warn('[VectorMemory] failed to prepare prompt context:', error);
@@ -844,7 +862,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         }
 
         // 珂珂发的图床表情包先在本地转成图片数据，模型那边就不用自己去图床下载（下载失败整条回复会报错）
+        traceStage('把表情包转成图片');
         await inlineStickerImagesForAI(historySlice);
+        traceStage('识图、拼提示词');
 
         // 检查是否开启了后台自动识图
         if (db.imageRecognitionEnabled) {
@@ -1142,8 +1162,10 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             replyTask.provider = provider;
             replyTask.model = model;
             replyTask.streamEnabled = !!streamEnabled;
+            traceStage('存一下进度');
             await window.ReplyResilience.flush(replyTask);
         }
+        traceStage('请求拼好了，准备发出');
         startReplyWatchdog();
         if (!isBackground && !isSummary && window.McpChatOrchestrator && window.mcpManager) {
             const latestMcpUserMessage = [...(chat.history || [])].reverse().find(message => message && message.role === 'user' && !message.excludeFromContext);
@@ -1278,6 +1300,8 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     if (!toolTokenRecords.length && window.OvoCacheMode) { try { window.OvoCacheMode.recordRequest(chat.id, toolRequestBody); } catch (error) { /* 诊断失败不影响回复 */ } }
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
                     let toolResponse;
+                    traceStage(`带工具的第 ${toolTokenRecords.length + 1} 轮：等他整轮想完写完（这种不会边想边出字）`);
+                    touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
                     try { toolResponse = await fetchRetryingStaleConnection(toolEndpoint, {
                         method: 'POST',
                         headers: toolHeaders || (provider === 'gemini' ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }),
@@ -1285,7 +1309,8 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         signal
                     }); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
                     if (toolTokenRecord) { toolTokenRecord.status = toolResponse.ok ? 'responded' : 'failed'; toolTokenRecord.headersAt = Date.now(); }
-                    touchReplyProgress();
+                    traceStage(`第 ${toolTokenRecords.length + 1} 轮连上了，正在收完整回复`);
+                    touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
                     if (!toolResponse.ok) throw new Error(`MCP 工具回合 API 错误：${toolResponse.status} ${(await toolResponse.text()).slice(0, 300)}`);
                     const payload = await toolResponse.json();
                     if (toolTokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, payload, toolTokenRecord);
@@ -1380,11 +1405,13 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 history: historySlice, systemPrompt, scope: isBackground ? 'background' : isSummary ? 'summary' : 'chat', memberId: replyOptions.member?.id || '', roundId: replyTask?.id || ''
             }) : null;
             try {
+                traceStage('已发出，等他开口');
                 const preparedResponse = await fetchRetryingStaleConnection(targetEndpoint, {
                     method: 'POST', headers: targetHeaders, body: JSON.stringify(targetBody),
                     signal: requestAbortController ? requestAbortController.signal : undefined
                 });
                 if (tokenRecord) { tokenRecord.status = preparedResponse.ok ? 'responded' : 'failed'; tokenRecord.headersAt = Date.now(); preparedResponse._ovoTokenRecord = tokenRecord; if (preparedResponse.ok) activeTokenRecord = tokenRecord; }
+                traceStage(preparedResponse.ok ? '连上了，正在收' : `接口报错 ${preparedResponse.status}`);
                 touchReplyProgress();
                 return preparedResponse;
             } catch (error) { if (tokenRecord) tokenRecord.status = 'failed'; throw error; }

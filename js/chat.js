@@ -1286,6 +1286,17 @@ async function deleteSelectedStatusSlides() {
     };
     new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     sync();
+    // 点一下「正在输入」：弹出这次回复走到哪一步、等了多久（卡住时好判断卡在哪）
+    el.style.cursor = 'pointer';
+    el.addEventListener('click', () => {
+        const stage = window.__ovoReplyStage;
+        if (!stage || stage.done || typeof showToast !== 'function') return;
+        const now = Date.now();
+        const sec = ms => `${Math.max(0, Math.round(ms / 1000))} 秒`;
+        let text = `${stage.text}（这一步 ${sec(now - stage.at)}，总共 ${sec(now - stage.startedAt)}）`;
+        if (stage.lastDataAt && stage.lastDataAt > stage.at) text += `，上次收到数据是 ${sec(now - stage.lastDataAt)} 前`;
+        showToast(text);
+    });
     // 消息区被挤矮（输入提示冒出来、底栏面板展开）时，原本停在最底下就继续贴着底，不让最后一条被切半截
     if (area && typeof ResizeObserver !== 'undefined') {
         let atBottom = true;
