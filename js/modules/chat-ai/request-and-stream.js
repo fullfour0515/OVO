@@ -487,11 +487,30 @@ function collapseStickerPartsForAI(parts, canShowImage) {
 // 请求根本没发出去。网络层失败（不是中止、不是接口报错）就自动再试一次。
 // 节点的自定义请求头里写了 "Content-Encoding": "gzip" 时，请求体先 gzip 压一下再发。
 // 只给自己能解压的中转用（中转要先解压再转发，并在 CORS 里放行 Content-Encoding）。
-async function gzipRequestBodyIfAsked(init) {
-    const headers = init && init.headers;
-    if (!headers || typeof init.body !== 'string') return init;
-    const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
-    const asked = entries.some(([name, value]) => String(name).toLowerCase() === 'content-encoding' && /gzip/i.test(String(value)));
+// API 设置「对话行为」里的「压缩上传」开关打开时，发往默认主 API 同一域名的请求也压
+// （走 OAuth 线路的没有节点可填请求头，就靠这个开关）。开关在 js/modules/gzip-upload.js。
+function gzipUploadSwitchOn(url) {
+    try {
+        if (localStorage.getItem('ovo_gzip_upload_v1') !== '1') return false;
+        const main = (typeof db !== 'undefined' && db && db.apiSettings && db.apiSettings.url) || '';
+        if (!main || !url) return false;
+        return new URL(String(url), location.href).origin === new URL(main, location.href).origin;
+    } catch (_) { return false; }
+}
+
+async function gzipRequestBodyIfAsked(init, url) {
+    if (!init || typeof init.body !== 'string') return init;
+    let headers = init.headers;
+    const entriesOf = h => !h ? [] : (h instanceof Headers ? [...h.entries()] : Object.entries(h));
+    let asked = entriesOf(headers).some(([name, value]) => String(name).toLowerCase() === 'content-encoding' && /gzip/i.test(String(value)));
+    if (!asked && init.body.length > 2048 && gzipUploadSwitchOn(url) && typeof CompressionStream !== 'undefined') {
+        if (entriesOf(headers).some(([name]) => String(name).toLowerCase() === 'content-encoding')) return init;
+        headers = headers instanceof Headers ? new Headers(headers) : { ...(headers || {}) };
+        if (headers instanceof Headers) headers.set('Content-Encoding', 'gzip');
+        else headers['Content-Encoding'] = 'gzip';
+        init = { ...init, headers };
+        asked = true;
+    }
     if (!asked) return init;
     if (typeof CompressionStream === 'undefined') {
         // 浏览器压不了就别谎报压过了，去掉这个头照常发
@@ -505,7 +524,7 @@ async function gzipRequestBodyIfAsked(init) {
 }
 
 async function fetchRetryingStaleConnection(url, init) {
-    init = await gzipRequestBodyIfAsked(init);
+    init = await gzipRequestBodyIfAsked(init, url);
     try { return await fetch(url, init); }
     catch (error) {
         const aborted = error?.name === 'AbortError' || init?.signal?.aborted;
