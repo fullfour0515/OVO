@@ -485,7 +485,27 @@ function collapseStickerPartsForAI(parts, canShowImage) {
 // MCP 工具回合是好几次非流式请求：把它们的 token 合成一条，挂到这一轮回复的小标签上
 // iOS 上隔一会儿再发，Safari 常把已经断掉的连接拿来复用，第一下直接 Load failed，
 // 请求根本没发出去。网络层失败（不是中止、不是接口报错）就自动再试一次。
+// 节点的自定义请求头里写了 "Content-Encoding": "gzip" 时，请求体先 gzip 压一下再发。
+// 只给自己能解压的中转用（中转要先解压再转发，并在 CORS 里放行 Content-Encoding）。
+async function gzipRequestBodyIfAsked(init) {
+    const headers = init && init.headers;
+    if (!headers || typeof init.body !== 'string') return init;
+    const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
+    const asked = entries.some(([name, value]) => String(name).toLowerCase() === 'content-encoding' && /gzip/i.test(String(value)));
+    if (!asked) return init;
+    if (typeof CompressionStream === 'undefined') {
+        // 浏览器压不了就别谎报压过了，去掉这个头照常发
+        const plain = headers instanceof Headers ? new Headers(headers) : { ...headers };
+        if (plain instanceof Headers) plain.delete('Content-Encoding');
+        else Object.keys(plain).forEach(name => { if (name.toLowerCase() === 'content-encoding') delete plain[name]; });
+        return { ...init, headers: plain };
+    }
+    const body = await new Response(new Blob([init.body]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    return { ...init, body };
+}
+
 async function fetchRetryingStaleConnection(url, init) {
+    init = await gzipRequestBodyIfAsked(init);
     try { return await fetch(url, init); }
     catch (error) {
         const aborted = error?.name === 'AbortError' || init?.signal?.aborted;
