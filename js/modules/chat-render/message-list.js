@@ -130,6 +130,106 @@ function ovoDisplayHistory(chat) {
     return displayHistory;
 }
 
+// 一条消息在列表里的全部节点（上下文分隔、时间戳、气泡、节点摘要），renderMessages 和翻页器局部重画共用
+function ovoAppendMessageNodes(fragment, chat, displayHistory, dividerIds, msg, historyIndex) {
+    const contextDivider = currentChatType === 'private' ? window.OvoCacheMode?.dividerFor(chat, msg) : null;
+    if (contextDivider) fragment.appendChild(contextDivider);
+    if (dividerIds.has(msg)) fragment.appendChild(ovoTimeDividerElement(msg.timestamp));
+
+    let isContinuous = false;
+    
+    let invisibleRegex;
+    if (chat.showStatusUpdateMsg) {
+        invisibleRegex = /\[.*?(?:接收|退回).*?的转账\]|\[.*?(?:接收|退还).*?的亲属卡\]|\[.*?(?:冻结|解冻|收回)了(?:给.*?的)?亲属卡\]|\[.*?调整(?:给.*?的)?亲属卡额度为：.*?\]|\[.*?已接收礼物\]|\[system:.*?\]|\[.*?邀请.*?加入了群聊\]|\[.*?修改群名为：.*?\]|\[system-display:.*?\]|\[.*?同意了.*?的代付请求\]|\[.*?拒绝了.*?的代付请求\]|\[avatar-action:.*?\]|<thinking>[\s\S]*?<\/thinking>|^<thinking>[\s\S]*/;
+    } else {
+        invisibleRegex = /\[.*?(?:接收|退回).*?的转账\]|\[.*?(?:接收|退还).*?的亲属卡\]|\[.*?(?:冻结|解冻|收回)了(?:给.*?的)?亲属卡\]|\[.*?调整(?:给.*?的)?亲属卡额度为：.*?\]|\[.*?更新状态为：.*?\]|\[.*?已接收礼物\]|\[system:.*?\]|\[.*?邀请.*?加入了群聊\]|\[.*?修改群名为：.*?\]|\[system-display:.*?\]|\[.*?同意了.*?的代付请求\]|\[.*?拒绝了.*?的代付请求\]|\[avatar-action:.*?\]|<thinking>[\s\S]*?<\/thinking>|^<thinking>[\s\S]*/;
+    }
+
+    const isSystemMsg = /\[system:.*?\]|\[system-display:.*?\]/.test(msg.content) || msg.isNodeBoundary || msg.type === 'poke';
+    
+    if (!isSystemMsg) {
+        let prevMsg = null;
+        let currentIndexInHistory = historyIndex;
+        
+        for (let i = currentIndexInHistory - 1; i >= 0; i--) {
+            const candidate = displayHistory[i];
+            // 跳过隐藏的上下文消息（如角色自知消息），不影响连续消息判断
+            if (candidate.hiddenFromDisplay || candidate.isNodeBoundary || candidate.type === 'poke') continue;
+            if (!invisibleRegex.test(candidate.content)) {
+                prevMsg = candidate;
+                break;
+            }
+        }
+
+        if (prevMsg) {
+            const currentSender = msg.role === 'user' ? 'user' : (msg.senderId || 'assistant');
+            const prevSender = prevMsg.role === 'user' ? 'user' : (prevMsg.senderId || 'assistant');
+            
+            const timeGap = msg.timestamp - prevMsg.timestamp;
+            const isTimeClose = timeGap < 10 * 60 * 1000;
+
+            if (currentSender === prevSender && isTimeClose) {
+                isContinuous = true;
+            }
+        }
+    }
+
+    const bubble = createMessageBubbleElement(msg, isContinuous);
+    if (bubble) {
+        appendChatBubble(fragment, bubble);
+        
+        // 节点系统：渲染独立摘要
+        if (msg.nodeSummary) {
+            // 判断是否是连续带有相同摘要的最后一条消息
+            let isLastSummaryMsg = true;
+            let currentIndexInHistory = historyIndex;
+            
+            // 往后找下一条可见消息
+            for (let i = currentIndexInHistory + 1; i < displayHistory.length; i++) {
+                const nextMsg = displayHistory[i];
+                // 跳过隐藏消息
+                if (nextMsg.hiddenFromDisplay || nextMsg.isNodeBoundary || (nextMsg.isThinking && !window.OvoThinkingLive?.enabled() && nextMsg.thinkingDisplay !== 'summary' && nextMsg.thinkingDisplay !== 'detail')) continue;
+                
+                // 如果下一条消息是同一个发送者，且带有相同的摘要，则当前消息不是最后一条
+                const currentSender = msg.role === 'user' ? 'user' : (msg.senderId || 'assistant');
+                const nextSender = nextMsg.role === 'user' ? 'user' : (nextMsg.senderId || 'assistant');
+                
+                if (currentSender === nextSender && nextMsg.nodeSummary === msg.nodeSummary) {
+                    isLastSummaryMsg = false;
+                }
+                break; // 只看下一条可见消息
+            }
+
+            if (isLastSummaryMsg) {
+                const summaryText = db.nodeSummaryText || '摘要';
+                const summaryWrapper = document.createElement('div');
+                const roleClass = msg.role === 'user' ? 'sent' : 'received';
+                summaryWrapper.className = `message-wrapper system-notification independent-summary-wrapper ${roleClass}`;
+                summaryWrapper.style.margin = '10px 0';
+                
+                const summaryEl = document.createElement('div');
+                summaryEl.className = 'node-summary-container independent-summary';
+                summaryEl.style.maxWidth = '90%';
+                
+                summaryEl.innerHTML = `
+                    <div class="node-summary-toggle">
+                        <span class="node-summary-star spin">☆</span>
+                        <span>${DOMPurify.sanitize(summaryText)}</span>
+                    </div>
+                    <div class="node-summary-content" style="display:none;">${DOMPurify.sanitize(msg.nodeSummary)}</div>
+                `;
+                summaryEl.querySelector('.node-summary-toggle').addEventListener('click', () => {
+                    const content = summaryEl.querySelector('.node-summary-content');
+                    content.style.display = content.style.display === 'none' ? 'block' : 'none';
+                });
+                
+                summaryWrapper.appendChild(summaryEl);
+                fragment.appendChild(summaryWrapper);
+            }
+        }
+    }
+}
+
 function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     const chat = (currentChatType === 'private') ? db.characters.find(c => c.id === currentChatId) : db.groups.find(g => g.id === currentChatId);
     if (!chat || !chat.history) return;
@@ -149,104 +249,7 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     
     const dividerIds = ovoTimeDividerIds(displayHistory);
 
-    messagesToRender.forEach((msg, index) => {
-        const contextDivider = currentChatType === 'private' ? window.OvoCacheMode?.dividerFor(chat, msg) : null;
-        if (contextDivider) fragment.appendChild(contextDivider);
-        if (dividerIds.has(msg)) fragment.appendChild(ovoTimeDividerElement(msg.timestamp));
-
-        let isContinuous = false;
-        
-        let invisibleRegex;
-        if (chat.showStatusUpdateMsg) {
-            invisibleRegex = /\[.*?(?:接收|退回).*?的转账\]|\[.*?(?:接收|退还).*?的亲属卡\]|\[.*?(?:冻结|解冻|收回)了(?:给.*?的)?亲属卡\]|\[.*?调整(?:给.*?的)?亲属卡额度为：.*?\]|\[.*?已接收礼物\]|\[system:.*?\]|\[.*?邀请.*?加入了群聊\]|\[.*?修改群名为：.*?\]|\[system-display:.*?\]|\[.*?同意了.*?的代付请求\]|\[.*?拒绝了.*?的代付请求\]|\[avatar-action:.*?\]|<thinking>[\s\S]*?<\/thinking>|^<thinking>[\s\S]*/;
-        } else {
-            invisibleRegex = /\[.*?(?:接收|退回).*?的转账\]|\[.*?(?:接收|退还).*?的亲属卡\]|\[.*?(?:冻结|解冻|收回)了(?:给.*?的)?亲属卡\]|\[.*?调整(?:给.*?的)?亲属卡额度为：.*?\]|\[.*?更新状态为：.*?\]|\[.*?已接收礼物\]|\[system:.*?\]|\[.*?邀请.*?加入了群聊\]|\[.*?修改群名为：.*?\]|\[system-display:.*?\]|\[.*?同意了.*?的代付请求\]|\[.*?拒绝了.*?的代付请求\]|\[avatar-action:.*?\]|<thinking>[\s\S]*?<\/thinking>|^<thinking>[\s\S]*/;
-        }
-
-        const isSystemMsg = /\[system:.*?\]|\[system-display:.*?\]/.test(msg.content) || msg.isNodeBoundary || msg.type === 'poke';
-        
-        if (!isSystemMsg) {
-            let prevMsg = null;
-            let currentIndexInHistory = start + index;
-            
-            for (let i = currentIndexInHistory - 1; i >= 0; i--) {
-                const candidate = displayHistory[i];
-                // 跳过隐藏的上下文消息（如角色自知消息），不影响连续消息判断
-                if (candidate.hiddenFromDisplay || candidate.isNodeBoundary || candidate.type === 'poke') continue;
-                if (!invisibleRegex.test(candidate.content)) {
-                    prevMsg = candidate;
-                    break;
-                }
-            }
-
-            if (prevMsg) {
-                const currentSender = msg.role === 'user' ? 'user' : (msg.senderId || 'assistant');
-                const prevSender = prevMsg.role === 'user' ? 'user' : (prevMsg.senderId || 'assistant');
-                
-                const timeGap = msg.timestamp - prevMsg.timestamp;
-                const isTimeClose = timeGap < 10 * 60 * 1000;
-
-                if (currentSender === prevSender && isTimeClose) {
-                    isContinuous = true;
-                }
-            }
-        }
-
-        const bubble = createMessageBubbleElement(msg, isContinuous);
-        if (bubble) {
-            appendChatBubble(fragment, bubble);
-            
-            // 节点系统：渲染独立摘要
-            if (msg.nodeSummary) {
-                // 判断是否是连续带有相同摘要的最后一条消息
-                let isLastSummaryMsg = true;
-                let currentIndexInHistory = start + index;
-                
-                // 往后找下一条可见消息
-                for (let i = currentIndexInHistory + 1; i < displayHistory.length; i++) {
-                    const nextMsg = displayHistory[i];
-                    // 跳过隐藏消息
-                    if (nextMsg.hiddenFromDisplay || nextMsg.isNodeBoundary || (nextMsg.isThinking && !window.OvoThinkingLive?.enabled() && nextMsg.thinkingDisplay !== 'summary' && nextMsg.thinkingDisplay !== 'detail')) continue;
-                    
-                    // 如果下一条消息是同一个发送者，且带有相同的摘要，则当前消息不是最后一条
-                    const currentSender = msg.role === 'user' ? 'user' : (msg.senderId || 'assistant');
-                    const nextSender = nextMsg.role === 'user' ? 'user' : (nextMsg.senderId || 'assistant');
-                    
-                    if (currentSender === nextSender && nextMsg.nodeSummary === msg.nodeSummary) {
-                        isLastSummaryMsg = false;
-                    }
-                    break; // 只看下一条可见消息
-                }
-
-                if (isLastSummaryMsg) {
-                    const summaryText = db.nodeSummaryText || '摘要';
-                    const summaryWrapper = document.createElement('div');
-                    const roleClass = msg.role === 'user' ? 'sent' : 'received';
-                    summaryWrapper.className = `message-wrapper system-notification independent-summary-wrapper ${roleClass}`;
-                    summaryWrapper.style.margin = '10px 0';
-                    
-                    const summaryEl = document.createElement('div');
-                    summaryEl.className = 'node-summary-container independent-summary';
-                    summaryEl.style.maxWidth = '90%';
-                    
-                    summaryEl.innerHTML = `
-                        <div class="node-summary-toggle">
-                            <span class="node-summary-star spin">☆</span>
-                            <span>${DOMPurify.sanitize(summaryText)}</span>
-                        </div>
-                        <div class="node-summary-content" style="display:none;">${DOMPurify.sanitize(msg.nodeSummary)}</div>
-                    `;
-                    summaryEl.querySelector('.node-summary-toggle').addEventListener('click', () => {
-                        const content = summaryEl.querySelector('.node-summary-content');
-                        content.style.display = content.style.display === 'none' ? 'block' : 'none';
-                    });
-                    
-                    summaryWrapper.appendChild(summaryEl);
-                    fragment.appendChild(summaryWrapper);
-                }
-            }
-        }
-    });
+    messagesToRender.forEach((msg, index) => ovoAppendMessageNodes(fragment, chat, displayHistory, dividerIds, msg, start + index));
     const existingLoadBtn = document.getElementById('load-more-btn');
     if (existingLoadBtn) existingLoadBtn.remove();
     const existingLoadNewerBtn = document.getElementById('load-newer-btn');

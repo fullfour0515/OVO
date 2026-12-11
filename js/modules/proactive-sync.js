@@ -78,11 +78,23 @@
     }
     function chatLabel(chat) { return chat ? (chat.remarkName || chat.realName || '未命名') : ''; }
 
+    // 她最后一条消息的真实时间。重roll、翻版本都会触发同步，用「现在」当最后消息时间的话，
+    // 每 roll 一次沉默计时就被重置一次，一直 roll 就永远等不到主动消息。
+    function lastUserAt(chat) {
+        const history = chat?.history || [];
+        for (let i = history.length - 1; i >= 0; i--) {
+            const m = history[i];
+            if (m && m.role === 'user' && !m.isHidden && !m.hiddenFromDisplay && !m.excludeFromContext && Number(m.timestamp) > 0) return Number(m.timestamp);
+        }
+        return 0;
+    }
+
     function capture(chat, messages) {
         if (!chat || !Array.isArray(messages) || !messages.length || !isTarget(chat)) return;
         const [first, ...rest] = messages;
         captured = {
             chatId: chat.id,
+            lastUserAt: lastUserAt(chat),
             charName: chat.realName || chat.remarkName || '',
             systemPrompt: textOf(first.content),
             messages: rest.map(m => ({
@@ -102,7 +114,9 @@
     }
 
     function sync() {
-        return request('/sync', 'POST', { settings: serverSettings(), ...(captured ? { snapshot: { ...captured, lastMessageAt: Date.now() } } : {}) });
+        if (!captured) return request('/sync', 'POST', { settings: serverSettings() });
+        const { lastUserAt: at, ...snapshot } = captured;
+        return request('/sync', 'POST', { settings: serverSettings(), snapshot: { ...snapshot, lastMessageAt: Math.min(Date.now(), at || Date.now()) } });
     }
 
     // ---------- 收件箱 ----------

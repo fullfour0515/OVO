@@ -65,7 +65,29 @@
         return list;
     }
 
-    async function switchTo(anchorId, target) {
+    // 翻页先换画面，存盘和列表刷新等翻停了再做：整段聊天写进数据库要把全部记录复制一遍，
+    // 以前每翻一下都要等它写完才换画面，所以翻起来卡。
+    let pendingSave = null;
+    function flushSave() {
+        if (!pendingSave) return;
+        const { id, type } = pendingSave;
+        clearTimeout(pendingSave.timer);
+        pendingSave = null;
+        const save = type === 'group' ? window.saveGroup : window.saveCharacter;
+        Promise.resolve(typeof save === 'function' ? save(id) : (typeof saveData === 'function' ? saveData() : null))
+            .catch(error => console.warn('[OvoReroll] 保存失败', error))
+            .finally(() => { if (typeof renderChatList === 'function') renderChatList(); });
+    }
+    function scheduleSave(chat) {
+        const type = currentChatType === 'group' ? 'group' : 'private';
+        if (pendingSave && (pendingSave.id !== chat.id || pendingSave.type !== type)) flushSave();
+        if (pendingSave) clearTimeout(pendingSave.timer);
+        pendingSave = { id: chat.id, type, timer: setTimeout(flushSave, 700) };
+    }
+    window.addEventListener('pagehide', flushSave);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
+
+    function switchTo(anchorId, target) {
         if (busy) return;
         if (typeof isGenerating !== 'undefined' && isGenerating) {
             if (typeof showToast === 'function') showToast('正在回复，等它说完再换');
@@ -80,18 +102,76 @@
             const { anchor, live, rolls, at, end } = s;
             if (hasReply(live)) rolls[Math.min(at, rolls.length)] = clone(live);
             if (!rolls[target]) return;
+            const dividersBefore = typeof ovoTimeDividerIds === 'function' && typeof ovoDisplayHistory === 'function' ? ovoTimeDividerIds(ovoDisplayHistory(chat)) : null;
             chat.history.splice(index + 1, end - index - 1, ...clone(rolls[target]));
             anchor._rolls = rolls;
             anchor._rollIndex = target;
             if (currentChatType === 'private' && typeof recalculateChatStatus === 'function') recalculateChatStatus(chat);
-            if (typeof saveCurrentChat === 'function') await saveCurrentChat();
-            else if (typeof saveData === 'function') await saveData();
-            // 列表页的预览和时间是从 history 现算的，但换版后没人叫它重画，会一直挂着上一版
-            if (typeof renderChatList === 'function') renderChatList();
-            rerenderKeeping(chat, anchorId, index);
+            if (!swapTurn(chat, anchorId, dividersBefore)) rerenderKeeping(chat, anchorId, index);
+            scheduleSave(chat);
         } finally {
             busy = false;
         }
+    }
+
+    // 只重画换掉的这一轮：从这一轮的用户消息到下一轮开头，其余气泡原样不动。
+    // 以前每翻一下整页（50 条起）全部重建，长气泡多的时候很卡。拿不准的情况返回 false，退回整页重画。
+    function swapTurn(chat, anchorId, dividersBefore) {
+        if (!dividersBefore || typeof ovoAppendMessageNodes !== 'function') return false;
+        const area = document.getElementById('message-area');
+        if (!area) return false;
+        const display = ovoDisplayHistory(chat);
+        const a = display.findIndex(m => m.id === anchorId);
+        if (a < 0) return false;
+        let b = a + 1;
+        while (b < display.length && !isTurnStart(display[b])) b++;
+        const dividers = ovoTimeDividerIds(display);
+        // 后面的消息要是因为这一轮时间变了而多出或少了时间戳，局部改不干净，整页重画
+        for (let i = b + 1; i < display.length; i++) if (dividers.has(display[i]) !== dividersBefore.has(display[i])) return false;
+
+        const children = [...area.children];
+        const firstOf = id => children.findIndex(n => n.dataset?.id === id);
+        const lastOf = id => { for (let i = children.length - 1; i >= 0; i--) if (children[i].dataset?.id === id) return i; return -1; };
+        const isLead = n => n.classList.contains('time-divider') || n.classList.contains('ovo-context-start');
+        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn';
+
+        let from = firstOf(anchorId);
+        if (from < 0) return false;
+        while (from > 0 && isLead(children[from - 1]) && !children[from - 1].dataset?.id) from--;
+        let to;
+        if (b < display.length) {
+            to = lastOf(display[b].id);
+            if (to < from) return false;
+            const after = children[to + 1];
+            if (after && after.classList.contains('independent-summary-wrapper') && !after.dataset?.id) to++;
+        } else {
+            if (document.getElementById('load-newer-btn')) return false;
+            to = children.length - 1;
+            while (to >= from && isButton(children[to])) to--;
+        }
+        if (children.slice(from, to + 1).some(isButton)) return false;
+
+        const fragment = document.createDocumentFragment();
+        try {
+            for (let i = a; i <= Math.min(b, display.length - 1); i++) ovoAppendMessageNodes(fragment, chat, display, dividers, display[i], i);
+        } catch (error) {
+            console.warn('[OvoReroll] 局部重画失败，改整页', error);
+            return false;
+        }
+        const find = () => [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(anchorId)}"]`)].pop();
+        const before = find()?.getBoundingClientRect().top;
+        const next = children[to + 1] || null;
+        for (let i = from; i <= to; i++) children[i].remove();
+        area.insertBefore(fragment, next);
+        const after = find()?.getBoundingClientRect().top;
+        if (before != null && after != null && after !== before) {
+            area.style.scrollBehavior = 'auto';
+            area.scrollTop += after - before;
+            setTimeout(() => { area.style.scrollBehavior = ''; }, 0);
+        }
+        if (typeof ovoLazyPaintOldBubbles === 'function') requestAnimationFrame(ovoLazyPaintOldBubbles);
+        decorate();
+        return true;
     }
 
     // 重画聊天，但停在原来的位置：已加载的页数不变，这一轮的用户消息留在屏幕上原来的高度
@@ -244,7 +324,7 @@
         if (screen) new MutationObserver(() => { if (on && !screen.classList.contains('active')) toggle(); }).observe(screen, { attributes: true, attributeFilter: ['class'] });
     }
 
-    window.OvoRerollPager = { beforeRegenerate, turns, switchTo, toggle, decorate };
+    window.OvoRerollPager = { beforeRegenerate, turns, switchTo, toggle, decorate, flushSave };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();
