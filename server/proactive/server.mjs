@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import zlib from 'node:zlib';
 
 class HttpError extends Error {
     constructor(status, message) { super(message); this.status = status; }
@@ -141,7 +142,7 @@ export function buildPrompt(state, now, { manual = false, open = false } = {}) {
     if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
     lines.push(SKIP_RULE);
     const instruction = `${lines.join('\n')}\n\n现在时间：${describeNow(now, settings.timezone)}（以这个时间为准）`;
-    return { system: snapshot.systemPrompt, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
+    return { system: snapshot.systemPrompt, instruction, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
 }
 
 // 正文里混着的 <thinking>/<think> 拆出来，不丢
@@ -308,6 +309,43 @@ export async function notify(push, title, body, fetchImpl = fetch) {
     return results;
 }
 
+// ---------- 官号通道（读缓存） ----------
+// OVO 每轮把第一次发给官方 /v1/messages 的请求体原样同步过来（POST /sync-request）。
+// 主动生成时前面一个字不动、末尾追加沉默提示，经 ovo-oauth 发出，命中她聊天那份缓存。
+// 请求体有几 MB，单独存文件，不进 state.json（免得每次心跳都克隆一遍）。
+
+export class CaptureStore {
+    constructor(filename) {
+        this.filename = path.resolve(filename);
+        try { this.value = JSON.parse(fs.readFileSync(this.filename, 'utf8')); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; this.value = null; }
+    }
+    get() { return this.value; }
+    save(value) {
+        fs.mkdirSync(path.dirname(this.filename), { recursive: true });
+        const temporary = this.filename + '.tmp';
+        fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
+        fs.renameSync(temporary, this.filename);
+        this.value = value;
+    }
+}
+
+// 缓存一小时；capturedAt 超过 55 分钟就别指望命中，回退中转
+export const CAPTURE_FRESH_MS = 55 * 60000;
+
+export async function generateOfficial(official, capture, instruction, fetchImpl = fetch) {
+    const body = structuredClone(capture.body);
+    for (const key of Object.keys(body)) if (key.startsWith('__')) delete body[key];
+    body.stream = false;
+    body.messages = [...body.messages, { role: 'user', content: instruction }];
+    const data = await callApi(fetchImpl, official.url.replace(/\/+$/, '') + '/v1/messages',
+        { 'Content-Type': 'application/json', Authorization: 'Bearer ' + official.token }, body);
+    const blocks = data?.content || [];
+    const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('');
+    const thinking = blocks.filter(b => b.type === 'thinking').map(b => b.thinking || '').join('\n\n');
+    return { text, thinking, usage: data?.usage || null };
+}
+
 // ---------- 唤醒判断 ----------
 
 // OVO 开着时前端每 60 秒发一次心跳（proactive-sync.js）；2.5 分钟内有心跳/同步就算开着
@@ -316,7 +354,7 @@ export function isOpen(state, now) {
     return now - (state.lastSeenAt || 0) < OPEN_WINDOW_MS;
 }
 
-export function whyNot(state, now, { presenceGraceMinutes = 10 } = {}) {
+export function whyNot(state, now, context = {}) {
     const settings = state.settings;
     if (!settings?.enabled) return '没开启';
     if (!state.snapshot) return '还没收到聊天快照';
@@ -328,9 +366,13 @@ export function whyNot(state, now, { presenceGraceMinutes = 10 } = {}) {
     const day = zonedParts(now, settings.timezone).day;
     if ((state.count?.day === day ? state.count.n : 0) >= settings.dailyCap) return '今天已到上限';
     // 开着时 lastSeenAt 一直在刷新，不能算进沉默计时，否则永远攒不够
+    // 快照的 lastMessageAt 是同步时刻，roll 也会刷新它；有官号捕获时用她最后一条消息的真实时间
+    const capture = context.capture?.get?.();
+    const lastMessageAt = capture && capture.chatId === state.snapshot.chatId && capture.lastMessageAt
+        ? capture.lastMessageAt : (state.snapshot.lastMessageAt || 0);
     const since = open
-        ? Math.max(state.snapshot.lastMessageAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0)
-        : Math.max(state.snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
+        ? Math.max(lastMessageAt, state.lastProactiveAt || 0, state.lastSkipAt || 0)
+        : Math.max(lastMessageAt, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
     const needMinutes = open ? (settings.openMinutes ?? 60) : (settings.closedMinutes ?? 30);
     if (now - since < needMinutes * 60000) return open ? 'OVO 开着，沉默时间还不够' : '沉默时间还不够';
     return '';
@@ -343,7 +385,23 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     if (reason) return { sent: false, reason };
     try {
         const used = [];
-        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force, open: isOpen(state, now) }), fetchImpl, { mcp: context.mcp, used });
+        const prompt = buildPrompt(state, now, { manual: force, open: isOpen(state, now) });
+        let text, thinking, via = 'relay', usage = null;
+        const capture = context.capture?.get?.();
+        const captureFresh = context.official?.url && context.official?.token && capture
+            && capture.chatId === state.snapshot.chatId && now - (capture.capturedAt || 0) < CAPTURE_FRESH_MS;
+        if (captureFresh) {
+            try {
+                ({ text, thinking, usage } = await generateOfficial(context.official, capture, prompt.instruction, fetchImpl));
+                via = 'official';
+            } catch (error) {
+                console.warn('官号通道生成失败，回退中转：', error.message);
+            }
+        }
+        if (via !== 'official') {
+            ({ text, thinking } = await generate(api, prompt, fetchImpl, { mcp: context.mcp, used }));
+        }
+        const routeInfo = { via, ...(usage ? { cacheRead: usage.cache_read_input_tokens ?? null, cacheCreation: usage.cache_creation_input_tokens ?? null } : {}) };
         const checked = used.length ? { tools: [...new Set(used)] } : {};
         // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
         if (!text || isSkip(text)) {
@@ -351,7 +409,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
             store.update(next => {
                 next.lastSkipAt = at;
                 next.retryAfter = 0;
-                next.lastRun = { at, result: '他这次选择了不发', ...checked, ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
+                next.lastRun = { at, result: '他这次选择了不发', ...checked, ...routeInfo, ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
             });
             return { sent: false, skipped: true, reason: '他这次选择了不发', thinking };
         }
@@ -362,7 +420,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
             next.lastProactiveAt = item.createdAt;
             next.count = { day, n: (next.count?.day === day ? next.count.n : 0) + 1 };
             next.retryAfter = 0;
-            next.lastRun = { at: item.createdAt, result: '已生成', ...checked };
+            next.lastRun = { at: item.createdAt, result: '已生成', ...checked, ...routeInfo };
         });
         const pushed = await notify(push, state.snapshot.charName || 'OVO', previewOf(text), fetchImpl);
         store.update(next => { next.lastRun.push = pushed; });
@@ -406,8 +464,13 @@ async function readBody(req, limit = 4 * 1024 * 1024) {
         if (size > limit) throw new HttpError(413, '请求体过大');
         chunks.push(chunk);
     }
+    let raw = Buffer.concat(chunks);
+    if (String(req.headers['content-encoding'] || '').toLowerCase() === 'gzip') {
+        try { raw = zlib.gunzipSync(raw, { maxOutputLength: limit }); }
+        catch (_) { throw new HttpError(400, '请求体解压失败'); }
+    }
     try {
-        const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const value = JSON.parse(raw.toString('utf8'));
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
         return value;
     } catch (_) { throw new HttpError(400, 'JSON 格式无效'); }
@@ -537,6 +600,8 @@ export function createProactiveServer(context) {
             waiting: whyNot(state, now, context) || '条件满足，下次检查就会发',
             lastRun: state.lastRun || null,
             apiReady: !!(context.api?.url && context.api?.key && context.api?.model),
+            officialReady: !!(context.official?.url && context.official?.token),
+            capturedAt: context.capture?.get?.()?.capturedAt || 0,
             push: [context.push?.url && context.push?.token ? 'webpush' : '', context.push?.bark ? 'bark' : ''].filter(Boolean)
         };
     };
@@ -553,7 +618,7 @@ export function createProactiveServer(context) {
             if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
             if (req.method === 'OPTIONS') {
                 res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-                res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+                res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Encoding');
                 res.writeHead(204); res.end(); return;
             }
             if (!authorized(req, clientToken)) throw new HttpError(401, 'Token 无效');
@@ -562,6 +627,21 @@ export function createProactiveServer(context) {
             if (req.method === 'GET' && route === '/status') return reply(200, status());
             if (req.method === 'GET' && route === '/inbox') return reply(200, { items: store.get().inbox || [] });
             if (req.method !== 'POST') throw new HttpError(404, '接口不存在');
+            if (route === '/sync-request') {
+                const payload = await readBody(req, 64 * 1024 * 1024);
+                if (typeof payload.chatId !== 'string' || !payload.chatId || payload.chatId.length > 200) throw new HttpError(400, '缺少聊天 ID');
+                if (!payload.body || typeof payload.body !== 'object' || !Array.isArray(payload.body.messages)) throw new HttpError(400, '请求体格式无效');
+                if (!context.capture) throw new HttpError(404, '服务器没开官号通道');
+                context.capture.save({
+                    chatId: payload.chatId,
+                    protocol: String(payload.protocol || ''),
+                    capturedAt: Number(payload.capturedAt) || Date.now(),
+                    lastMessageAt: Number(payload.lastMessageAt) || 0,
+                    body: payload.body
+                });
+                store.update(next => { next.lastSeenAt = Date.now(); });
+                return reply(200, { ok: true });
+            }
             const body = await readBody(req);
             if (route === '/sync') {
                 const snapshot = body.snapshot ? cleanSnapshot(body.snapshot) : null;
