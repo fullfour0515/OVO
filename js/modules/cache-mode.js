@@ -114,14 +114,50 @@
         return index >= 0 && chat.history[index] ? chat.history[index].id : '';
     }
 
+    // 分隔线画在哪条前面：起点是他的回复时，往前带上这条回复自己的思考和工具调用，
+    // 不然思考标签（小苹果）被分隔线隔在上面，和回复分了家。只管画的位置，上下文还是从起点那条算。
+    function dividerAnchorId(chat) {
+        const index = contextStartIndex(chat);
+        const history = chat && chat.history;
+        if (index < 0 || !history || !history[index]) return '';
+        let i = index;
+        if (history[index].role === 'assistant') {
+            const leading = m => m && (m.isThinking || m.type === 'mcp_activity' || (typeof m.content === 'string' && m.content.trim().startsWith('<thinking>')));
+            while (i > 0 && leading(history[i - 1])) i--;
+        }
+        return history[i].id || '';
+    }
+
+    // 只把分隔线挪到新位置，不重画整个聊天：以前整页重画会丢掉往上加载过的页，画面一下窜到十几轮之前
+    function placeDivider(chat) {
+        const area = document.getElementById('message-area');
+        if (!area || typeof currentChatId === 'undefined' || currentChatId !== chat.id) return;
+        const id = chat.contextStart ? dividerAnchorId(chat) : '';
+        const message = id ? chat.history.find(m => m && m.id === id) : null;
+        const target = message ? [...area.children].find(n => n.dataset && n.dataset.id === id) : null;
+        const before = target ? target.getBoundingClientRect().top : null;
+        area.querySelectorAll('.ovo-context-start').forEach(n => n.remove());
+        if (target) {
+            let ref = target;
+            const prev = ref.previousElementSibling;
+            if (prev && prev.classList.contains('time-divider')) ref = prev;
+            const divider = dividerFor(chat, message);
+            if (divider) area.insertBefore(divider, ref);
+            const after = target.getBoundingClientRect().top;
+            if (before != null && after !== before) {
+                area.style.scrollBehavior = 'auto';
+                area.scrollTop += after - before;
+                setTimeout(() => { area.style.scrollBehavior = ''; }, 0);
+            }
+        }
+    }
+
     async function persist(chat) {
+        try { placeDivider(chat); } catch (_) { /* 下次进聊天会重绘 */ }
         try {
             if (typeof saveCharacter === 'function') await saveCharacter(chat.id);
             else if (typeof saveCurrentChat === 'function') await saveCurrentChat();
         } catch (error) { console.warn('[CacheMode] 保存上下文起点失败:', error); }
-        if (typeof renderMessages === 'function') {
-            try { renderMessages(false, false); } catch (_) { /* 下次进聊天会重绘 */ }
-        }
     }
 
     function menuItems(chat, message) {
@@ -166,7 +202,7 @@
     }
 
     function dividerFor(chat, msg) {
-        if (!chat || !msg || !chat.contextStart || startMessageId(chat) !== msg.id) return null;
+        if (!chat || !msg || !chat.contextStart || dividerAnchorId(chat) !== msg.id) return null;
         const el = document.createElement('div');
         el.className = 'message-wrapper system-notification ovo-context-start';
         el.innerHTML = '<div class="system-notification-bubble" role="button" tabindex="0" style="background-color: transparent; color: #999; font-size: 12px; padding: 2px 8px; cursor: pointer;">—— 上下文从这里开始 ——</div>';
