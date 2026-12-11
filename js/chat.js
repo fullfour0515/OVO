@@ -1264,10 +1264,20 @@ async function deleteSelectedStatusSlides() {
 (function markTypingIndicator() {
     const el = document.getElementById('typing-indicator');
     if (!el || typeof MutationObserver === 'undefined') return;
+    const area = document.getElementById('message-area');
+    let wasShown = false;
     const sync = () => {
         if (/正在输入中|正在回复/.test(el.textContent || '')) el.setAttribute('data-im-typing', '');
         else el.removeAttribute('data-im-typing');
+        // 提示一出现，消息区就被它挤矮一截，最后一条会被切掉半截；原本在底部的话，跟着滚到底
+        const shown = el.style.display !== 'none' && el.offsetHeight > 0;
+        if (shown && !wasShown && area) {
+            requestAnimationFrame(() => {
+                if (area.scrollHeight - area.scrollTop - area.clientHeight < el.offsetHeight + 160) area.scrollTop = area.scrollHeight;
+            });
+        }
+        wasShown = shown;
     };
-    new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     sync();
 })();
