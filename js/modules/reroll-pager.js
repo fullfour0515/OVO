@@ -116,7 +116,7 @@
         decorate();
     }
 
-    // ---------- 翻页器（跟在 token 标签后面） ----------
+    // ---------- 翻页器（在这一轮最后一个气泡下面） ----------
 
     function makePager(anchorId) {
         const pager = document.createElement('span');
@@ -159,12 +159,17 @@
             for (const s of turns()) {
                 const row = rowFor(area, s);
                 if (!row) continue;
-                let pager = row.querySelector(':scope > .ovo-roll-pager');
+                // 放在这一轮最后一个气泡下面、靠气泡开头那一侧，自成一行：
+                // 气泡再长、token 标签再宽，也不会把它挤出屏幕。
+                const next = row.nextElementSibling;
+                let pager = next && next.classList.contains('ovo-roll-pager') ? next : null;
                 if (!pager) pager = makePager(s.anchor.id);
                 pager.dataset.anchor = s.anchor.id;
-                const tag = row.querySelector(':scope > .ovo-token-tag');
-                if (tag) { if (tag.nextSibling !== pager) tag.after(pager); }
-                else if (pager.parentNode !== row || row.lastElementChild !== pager) row.appendChild(pager);
+                if (row.nextElementSibling !== pager) row.after(pager);
+                // 有头像时，往右挪到和气泡开头对齐
+                const bubble = [...row.children].find(c => !c.classList.contains('message-info') && !c.classList.contains('ovo-token-tag'));
+                const offset = bubble ? Math.max(0, Math.round(bubble.getBoundingClientRect().left - row.getBoundingClientRect().left)) : 0;
+                pager.style.marginLeft = `${offset + 2}px`;
                 pager.querySelector('.ovo-roll-count').textContent = `${s.current + 1}/${s.total}`;
                 pager.querySelector('.ovo-roll-prev').disabled = s.current <= 0;
                 pager.querySelector('.ovo-roll-next').disabled = s.current >= s.total - 1;
