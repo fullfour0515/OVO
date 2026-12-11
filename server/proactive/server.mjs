@@ -71,13 +71,19 @@ export function isSkip(text) {
     return /^\s*[\[【]?\s*不发\s*[\]】]?\s*[。.!！]?\s*$/.test(String(text || ''));
 }
 
-function cleanSettings(value = {}) {
+function cleanSettings(value = {}, prev = {}) {
     const number = (v, min, max, fallback) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : fallback;
+    const bool = (v, fallback) => typeof v === 'boolean' ? v : fallback;
     let timezone = 'Asia/Taipei';
     try { if (value.timezone) { new Intl.DateTimeFormat('en', { timeZone: value.timezone }); timezone = value.timezone; } } catch (_) {}
     return {
         enabled: value.enabled === true,
-        silenceMinutes: number(value.silenceMinutes, 15, 2880, 120),
+        silenceMinutes: number(value.silenceMinutes, 1, 2880, 120),
+        // 开/关两档（2026-12-11 她定的：没开 OVO 时 30 分钟一次，开着时 1 小时一次；面板由 Duet 做两个设置栏）
+        closedEnabled: bool(value.closedEnabled, bool(prev.closedEnabled, true)),
+        closedMinutes: number(value.closedMinutes, 1, 2880, number(prev.closedMinutes, 1, 2880, 30)),
+        openEnabled: bool(value.openEnabled, bool(prev.openEnabled, true)),
+        openMinutes: number(value.openMinutes, 1, 2880, number(prev.openMinutes, 1, 2880, 60)),
         dailyCap: number(value.dailyCap, 0, 24, 3),
         quietStart: minutesOf(value.quietStart) == null ? '' : value.quietStart,
         quietEnd: minutesOf(value.quietEnd) == null ? '' : value.quietEnd,
@@ -116,14 +122,17 @@ function mergeRoles(messages) {
     return merged;
 }
 
-export function buildPrompt(state, now, { manual = false } = {}) {
+export function buildPrompt(state, now, { manual = false, open = false } = {}) {
     const { snapshot, settings } = state;
     const pending = (state.inbox || []).filter(item => item.chatId === snapshot.chatId).map(item => ({ role: 'assistant', content: item.text }));
-    const since = Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
+    const since = open
+        ? Math.max(snapshot.lastMessageAt || 0, state.lastProactiveAt || 0)
+        : Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
     const template = settings.prompt || DEFAULT_WAKE_PROMPT;
     const lines = [template.split('{间隔}').join(describeGap(now - since))];
     // 手动点「现在发一条试试」时她正开着聊天，别让提示语说反了
     if (manual) lines.push('（更正：这次是对方在 OVO 里手动点了「现在发一条试试」，她此刻正开着聊天，上面说没打开不准确。）');
+    else if (open) lines.push('（更正：她此刻开着 OVO，只是有一阵子没说话了，上面说没打开不准确。）');
     if (pending.length) lines.push('（你之前主动发的消息对方还没看到，不要重复。）');
     if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
     lines.push(SKIP_RULE);
@@ -297,17 +306,29 @@ export async function notify(push, title, body, fetchImpl = fetch) {
 
 // ---------- 唤醒判断 ----------
 
+// OVO 开着时前端每 60 秒发一次心跳（proactive-sync.js）；2.5 分钟内有心跳/同步就算开着
+export const OPEN_WINDOW_MS = 150000;
+export function isOpen(state, now) {
+    return now - (state.lastSeenAt || 0) < OPEN_WINDOW_MS;
+}
+
 export function whyNot(state, now, { presenceGraceMinutes = 10 } = {}) {
     const settings = state.settings;
     if (!settings?.enabled) return '没开启';
     if (!state.snapshot) return '还没收到聊天快照';
-    if (now - (state.lastSeenAt || 0) < presenceGraceMinutes * 60000) return 'OVO 刚刚还开着';
+    const open = isOpen(state, now);
+    if (open && settings.openEnabled === false) return 'OVO 开着（开着时主动已关）';
+    if (!open && settings.closedEnabled === false) return 'OVO 没开着（关着时主动已关）';
     if (state.retryAfter && now < state.retryAfter) return '上次生成失败，稍后再试';
     if (inQuietHours(now, settings)) return '免打扰时段';
     const day = zonedParts(now, settings.timezone).day;
     if ((state.count?.day === day ? state.count.n : 0) >= settings.dailyCap) return '今天已到上限';
-    const since = Math.max(state.snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
-    if (now - since < settings.silenceMinutes * 60000) return '沉默时间还不够';
+    // 开着时 lastSeenAt 一直在刷新，不能算进沉默计时，否则永远攒不够
+    const since = open
+        ? Math.max(state.snapshot.lastMessageAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0)
+        : Math.max(state.snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
+    const needMinutes = open ? (settings.openMinutes ?? 60) : (settings.closedMinutes ?? 30);
+    if (now - since < needMinutes * 60000) return open ? 'OVO 开着，沉默时间还不够' : '沉默时间还不够';
     return '';
 }
 
@@ -318,7 +339,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     if (reason) return { sent: false, reason };
     try {
         const used = [];
-        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force }), fetchImpl, { mcp: context.mcp, used });
+        const { text, thinking } = await generate(api, buildPrompt(state, now, { manual: force, open: isOpen(state, now) }), fetchImpl, { mcp: context.mcp, used });
         const checked = used.length ? { tools: [...new Set(used)] } : {};
         // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
         if (!text || isSkip(text)) {
@@ -398,7 +419,7 @@ export function createProactiveServer(context) {
         const day = state.settings ? zonedParts(now, state.settings.timezone).day : '';
         return {
             protocol: 'ovo-proactive-v1',
-            settings: state.settings || null,
+            settings: state.settings ? cleanSettings(state.settings, state.settings) : null,
             chatName: state.snapshot?.charName || '',
             messageCount: state.snapshot?.messages.length || 0,
             lastMessageAt: state.snapshot?.lastMessageAt || 0,
@@ -435,7 +456,7 @@ export function createProactiveServer(context) {
             const body = await readBody(req);
             if (route === '/sync') {
                 const snapshot = body.snapshot ? cleanSnapshot(body.snapshot) : null;
-                const settings = body.settings ? cleanSettings(body.settings) : null;
+                const settings = body.settings ? cleanSettings(body.settings, store.get().settings || {}) : null;
                 store.update(next => {
                     if (snapshot) next.snapshot = snapshot;
                     if (settings) next.settings = settings;

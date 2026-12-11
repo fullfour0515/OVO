@@ -36,7 +36,7 @@ let response = await call('/sync', {
     settings: { enabled: true, silenceMinutes: 60, dailyCap: 2, quietStart: '', quietEnd: '', timezone: 'Asia/Taipei' }
 });
 assert.equal(response.status, 200);
-assert.equal((await response.json()).waiting, 'OVO 刚刚还开着');
+assert.equal((await response.json()).waiting, '条件满足，下次检查就会发');
 
 // 模拟她已经离开 2 小时
 store.update(s => { s.lastSeenAt = Date.now() - 2 * 3600000; });
@@ -198,5 +198,17 @@ assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') &
 
 // 跨域来源限制
 assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer ' + context.clientToken, Origin: 'https://evil.example' } })).status, 403);
+// 开/关两档（2026-12-11：没开 30 分钟一次，开着 1 小时一次）
+{
+    const base = { settings: { enabled: true, dailyCap: 6, quietStart: '', quietEnd: '', timezone: 'Asia/Taipei', closedEnabled: true, closedMinutes: 30, openEnabled: true, openMinutes: 60 }, snapshot: { chatId: 'c1', lastMessageAt: 0 }, count: { day: '', n: 0 } };
+    const now = Date.now();
+    const mk = (lastSeenAgoMin, lastMsgAgoMin, extra = {}) => ({ ...base, settings: { ...base.settings, ...extra }, snapshot: { chatId: 'c1', lastMessageAt: now - lastMsgAgoMin * 60000 }, lastSeenAt: now - lastSeenAgoMin * 60000, lastProactiveAt: 0, lastSkipAt: 0 });
+    assert.equal(whyNot(mk(0, 20), now, context), 'OVO 开着，沉默时间还不够'); // 开着，20 分钟没说话 < 60
+    assert.equal(whyNot(mk(0, 61), now, context), ''); // 开着，61 分钟没说话
+    assert.equal(whyNot(mk(20, 20), now, context), '沉默时间还不够'); // 关了 20 分钟 < 30
+    assert.equal(whyNot(mk(31, 90), now, context), ''); // 关了 31 分钟
+    assert.equal(whyNot(mk(0, 90, { openEnabled: false }), now, context), 'OVO 开着（开着时主动已关）');
+    assert.equal(whyNot(mk(90, 90, { closedEnabled: false }), now, context), 'OVO 没开着（关着时主动已关）');
+}
 server.close();
 console.log('全部通过');
