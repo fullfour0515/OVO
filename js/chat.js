@@ -462,12 +462,18 @@ function setupChatRoom() {
             let clearedPersistedTask = false;
             if (window.ReplyResilience && typeof window.ReplyResilience.cancelForChat === 'function') {
                 try {
-                    clearedPersistedTask = await window.ReplyResilience.cancelForChat(currentChatId, currentChatType);
+                    // 数据库卡住时这里会一直等，最多等 3 秒，界面先放开
+                    clearedPersistedTask = await Promise.race([
+                        window.ReplyResilience.cancelForChat(currentChatId, currentChatType),
+                        new Promise(resolve => setTimeout(() => resolve('timeout'), 3000))
+                    ]);
                 } catch (error) {
                     console.warn('[ReplyResilience] could not cancel persisted reply:', error);
                 }
             }
-            if (hadLiveController || clearedPersistedTask) {
+            // 什么都没找到也照样把「正在输入」收起来、按钮放开：卡住的提示不该点了暂停还在
+            const stuckOnly = !hadLiveController && !clearedPersistedTask && typingIndicator && typingIndicator.style.display !== 'none';
+            if (hadLiveController || clearedPersistedTask || stuckOnly) {
                 isGenerating = false;
                 getReplyBtn.disabled = false;
                 regenerateBtn.disabled = false;
