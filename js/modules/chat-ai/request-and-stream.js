@@ -795,6 +795,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
     }
 
     if (resilienceEnabled) {
+        traceStage('登记这次请求（写本机数据库）');
         try {
             const latestUserMessage = [...(chat.history || [])].reverse().find(message => message && message.role === 'user' && !message.excludeFromContext);
             replyTask = await window.ReplyResilience.begin({
@@ -816,6 +817,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
 
     try {
         let requestBody;
+        traceStage('整理聊天记录');
         let historySlice = getChatRequestHistory(chat, chatType);
         if (latestTurnProtectionEnabled) latestTurnIds = getLatestConversationTurnIds(historySlice);
 
