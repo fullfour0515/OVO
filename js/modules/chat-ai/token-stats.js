@@ -290,12 +290,30 @@ const ChatTokenStats = (() => {
         });
         return turns;
     }
+    // 附件从哪来：从这次真正带进上下文的消息里找带图片的，记下时间和开头几个字，计数卡片上列出来方便她找
+    function mediaSources(history) {
+        if (!Array.isArray(history)) return undefined;
+        const list = [];
+        history.forEach(m => {
+            if (!m) return;
+            const parts = Array.isArray(m.parts) ? m.parts : [];
+            let count = parts.filter(p => p && (p.type === 'image' && typeof p.data === 'string' && p.data
+                || p.type === 'sticker' && m.role === 'user' && typeof p.data === 'string' && /^data:image\//i.test(p.data))).length;
+            if (!parts.length && typeof m.content === 'string' && /^data:image\//i.test(m.content)) count = 1;
+            if (!count) return;
+            const text = parts.filter(p => p && (p.type === 'text' || p.type === 'html')).map(p => p.text || '').join(' ')
+                || (typeof m.content === 'string' && !/^data:/i.test(m.content) ? m.content : '');
+            list.push({ id: m.id || '', at: m.timestamp || 0, role: m.role || '', mcp: !!m.isMcpRecord, sticker: parts.some(p => p && p.type === 'sticker'), count,
+                preview: String(text).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) });
+        });
+        return list.slice(-12);
+    }
     function record(chat,type,body,settings,meta = {}) {
         if (meta.history) meta = { ...meta,historyTexts:historyTexts(chat,type,meta.history,settings,meta.memberId) };
         const owner = findChat(chat.id,type) || chat, candidates = type === 'auxiliary' ? [] : sources(chat,type,meta.systemPrompt || ''), stats = analyze(body,settings,candidates,meta);
         const r = { id:`token-${Date.now()}-${++sequence}`,roundId:meta.roundId || `turn-${chat.history?.at(-1)?.id || Date.now()}`,at:Date.now(),model:stats.model,protocol:settings.apiProtocol || settings.provider || 'openai_chat',
             scope:meta.scope || 'chat',memberId:meta.memberId || '',estimatedInput:stats.total,method:stats.method,mediaUnknown:stats.mediaUnknown,messageCount:stats.messageCount,fingerprint:stats.fingerprint,
-            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),mediaCount:stats.mediaCount,status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
+            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),mediaCount:stats.mediaCount,...(stats.mediaCount ? { mediaSources:mediaSources(meta.history) } : {}),status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
         owner._tokenRequests = [...(owner._tokenRequests || []).slice(-29),r]; sessions.set(r,{ owner,chat,type });
         if (typeof Worker !== 'undefined') refine(stats).then(() => { const next = analyze(body,settings,candidates,meta); r.estimatedInput = next.total; r.method = next.method; r.details = next.details.map(d => ({ key:d.key,name:d.name,value:d.value })); changed(owner.id,type); }).catch(() => {});
         changed(owner.id,type); return r;

@@ -69,7 +69,8 @@
                 ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {}),
                 // 组成：最后一次请求里各部分（世界书、人设、工具、附件……）按字数估的占比
                 ...(Array.isArray(record.details) && record.details.length ? { breakdown: record.details.filter(d => d && d.value > 0).map(d => ({ key: d.key, name: d.name, value: d.value })) } : {}),
-                ...(record.mediaCount ? { mediaCount: record.mediaCount } : {})
+                ...(record.mediaCount ? { mediaCount: record.mediaCount } : {}),
+                ...(Array.isArray(record.mediaSources) && record.mediaSources.length ? { mediaSources: record.mediaSources } : {})
             };
             decorate(target);
             return target.tokenStats;
@@ -180,9 +181,16 @@
         const pct = v => v ? ` · ${Math.max(1, Math.round(v / total * 100))}%` : '';
         const label = d => d.key === 'media' && s.mediaCount ? `${d.name} ${s.mediaCount} 个` : d.name;
         const note = scaled ? '按字数比例摊到实际输入上，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按字数估的';
+        const esc = v => String(v || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+        const when = t => { if (!t) return ''; const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+        const kind = m => m.mcp ? '工具返回的图' : m.sticker ? '表情包' : m.role === 'assistant' ? '他发的图' : '图片';
+        const sources = Array.isArray(s.mediaSources) && s.mediaSources.length
+            ? `<div class="ovo-tk-media">${s.mediaSources.map(m => `<div class="ovo-tk-media-row"${m.id ? ` data-msg-id="${esc(m.id)}"` : ''}><span>${esc(when(m.at))} · ${kind(m)}${m.count > 1 ? ` ×${m.count}` : ''}</span><em>${esc(m.preview || '（没有文字）')}</em></div>`).join('')}<div class="ovo-tk-note">附件来自上面这几条，点一下跳过去</div></div>`
+            : '';
         return `<div class="ovo-tk-section ovo-tk-mix">${line('组成', `≈${total.toLocaleString()}`, '', lastRound ? '最后一次请求' : '')}
             ${bar(all.map((d, i) => ({ cls: cls[i], value: d.value })))}
             ${all.map((d, i) => line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3))).join('')}
+            ${sources}
             <div class="ovo-tk-note">${note}</div></div>`;
     }
 
@@ -227,7 +235,17 @@
             ${line('首响应', seconds(s.firstByteMs))}${line('首输出', seconds(s.firstOutputMs))}${line('耗时', `${(s.totalMs / 1000).toFixed(1)}s`)}${line('速度', speed)}
             ${money1}
         </div>`;
-        mask.addEventListener('click', event => { if (event.target === mask) mask.remove(); });
+        mask.addEventListener('click', event => {
+            if (event.target === mask) { mask.remove(); return; }
+            const row = event.target.closest && event.target.closest('.ovo-tk-media-row[data-msg-id]');
+            if (!row) return;
+            const id = row.dataset.msgId;
+            mask.remove();
+            const chat = (typeof currentChatType !== 'undefined' && currentChatType === 'group' ? db.groups : db.characters)?.find(c => c.id === currentChatId);
+            const list = chat ? (typeof ovoDisplayHistory === 'function' ? ovoDisplayHistory(chat) : chat.history || []) : [];
+            if (!list.some(m => m && m.id === id) || !window.OvoChatMinimap) { if (typeof showToast === 'function') showToast('这条在聊天窗里不显示，可能是隐藏消息或已经不在了'); return; }
+            window.OvoChatMinimap.jumpTo({ id, idx: 0 });
+        });
         document.body.appendChild(mask);
     }
 

@@ -88,3 +88,8 @@
 .ovo-tk-mix .ovo-tk-line em { font-style: normal; }
 
 .ovo-tk-sep { height: 1px; margin: 12px 0; background: #e5e5ea; }
+/* 附件来源列表：点一下跳到那条消息 */
+.ovo-tk-media { margin-top: 6px; padding: 6px 8px; border-radius: 10px; background: rgba(127,127,127,.08); }
+.ovo-tk-media-row { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; font-size: 12px; cursor: pointer; }
+.ovo-tk-media-row + .ovo-tk-media-row { border-top: .5px solid rgba(127,127,127,.18); }
+.ovo-tk-media-row em { color: #8e8e93; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
