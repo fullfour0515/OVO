@@ -326,6 +326,14 @@
         if (initialized) return; root = document.getElementById('music-screen'); if (!root) return;
         initialized = true; L.init(); player.init();
         { const saved = window.OvoMusicTogether?.get(); if (saved && (db.characters || []).some(c => c.id === saved.id)) ui.together = { id: saved.id, startedAt: saved.startedAt, messages: [], busy: false }; }
+        // 他在聊天里搜歌放了，一起听就开始了：播放器这边跟着显示「一起听」
+        window.addEventListener('ovo-music-together', event => {
+            const s = event.detail;
+            if (!s || !s.id) return;
+            ui.together?.controller?.abort();
+            ui.together = { id: s.id, startedAt: s.startedAt, messages: [], busy: false };
+            try { mini(); renderPlayer(); } catch (_) {}
+        });
         root.querySelectorAll('[data-music-icon]').forEach(el => { el.innerHTML = icon(el.dataset.musicIcon); });
         floating = document.createElement('div'); floating.id = 'music-floating-player'; floating.className = 'music-floating-player'; floating.hidden = true; floating.setAttribute('aria-label', '音乐播放控制'); document.body.append(floating); floating.addEventListener('click', click);
         root.addEventListener('click', click); root.addEventListener('submit', event => { void submit(event).catch(handleError); });

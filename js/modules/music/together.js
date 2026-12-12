@@ -71,8 +71,15 @@
         return lines.slice(Math.max(0, idx - 3), idx + 1).map(l => l.text).join('\n');
     }
 
+    // 没在一起听：只告诉他可以搜歌放给你听（两行，不带歌单和正在放的歌）。他一搜到就自动进一起听，之后就能看到歌词。
+    function idlePrompt(character) {
+        if (!character || !P() || !window.MusicProviders) return '';
+        const me = userName(character);
+        return `<listening_together>\n想放歌给${me}听，可以在回复里写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放，你们就开始一起听，之后你能看到正在放的歌和歌词。这个标记不会显示给${me}。\n</listening_together>`;
+    }
+
     function prompt(character) {
-        if (!activeFor(character)) return '';
+        if (!activeFor(character)) return idlePrompt(character);
         const s = read(), d = lib(), p = P();
         if (!d) return '';
         const me = userName(character);
@@ -134,10 +141,15 @@
         const found = [...text.matchAll(re)];
         if (!found.length) return text;
         const cleaned = text.replace(re, '').replace(/\n{3,}/g, '\n\n').trim();
-        if (!activeFor(character)) return cleaned;
         const [, kind, query] = found[found.length - 1];
         const p = P();
         if (!p) return cleaned;
+        if (!activeFor(character)) {
+            // 没在一起听时只认搜歌：他放了歌，就算一起听开始了
+            if (kind !== '搜歌' || !character) return cleaned;
+            void searchAndPlay(query, character, true);
+            return cleaned;
+        }
         if (kind === '搜歌') { void searchAndPlay(query, character); return cleaned; }
         const t = pick(query);
         if (!t) { window.showToast?.(`${charName(character)}想切「${query}」，列表和歌单里没有`); return cleaned; }
@@ -162,7 +174,7 @@
     }
 
     // 列表里没有就去曲库搜，挑歌名歌手最贴的那首
-    async function searchAndPlay(query, character) {
+    async function searchAndPlay(query, character, startTogether = false) {
         const Prov = window.MusicProviders, Lib = L();
         if (!Prov || !Lib) { window.showToast?.(`${charName(character)}想放「${query}」，没找到`); return; }
         const parts = String(query).split(/\s*(?:—|–|--| - |\/)\s*/);
@@ -180,6 +192,15 @@
             };
             const best = tracks.reduce((b, tr) => score(tr) > score(b) ? tr : b, tracks[0]);
             Promise.resolve(Lib.save?.()).catch(() => {});
+            if (startTogether) {
+                if (read()) end(true);
+                const session = { id: character.id, startedAt: Date.now(), startedBy: 'char' };
+                localStorage.setItem(KEY, JSON.stringify(session));
+                try { window.dispatchEvent(new CustomEvent('ovo-music-together', { detail: session })); } catch (_) {}
+                playTrack(best);
+                pushEvent(character, `${charName(character)}搜歌放了：${label(best)}，开始一起听`);
+                return;
+            }
             if (!activeFor(character)) return;
             playTrack(best);
             pushEvent(character, `${charName(character)}搜到并切到了：${label(best)}`);
