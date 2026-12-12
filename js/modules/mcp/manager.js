@@ -1401,8 +1401,11 @@
     subjects.forEach(subject => {
       const settings = subject.settings;
       if (!settings.enabled) return;
+      // 发给模型的工具顺序要固定：连接列表按最近使用排序，调过工具、重新打开 App 后顺序会变，工具列表一变整段缓存就全没了。
+      // 这里按连接创建时间排，同一个连接里保持服务器给的顺序。
       collectCapabilities()
         .filter(entry => entry.kind === 'tools')
+        .sort((a, b) => ((a.connection.createdAt || 0) - (b.connection.createdAt || 0)) || String(a.connection.id).localeCompare(String(b.connection.id)))
         .filter(({ connection, item }) => {
           if (!connection.enabled || ['disabled', 'manual_only'].includes(settings.mode) || !isToolAllowed(settings, connection.id, item.name)) return false;
           if (connection.availability === 'current_chat' && connection.chatId !== (chat && chat.id)) return false;

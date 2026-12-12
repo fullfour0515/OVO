@@ -439,6 +439,22 @@
         return String(text || '').slice(Math.max(0, at - 20), at + 30).replace(/\s+/g, ' ');
     }
 
+    // 重新打开 App 后内存里的上一轮没了，存一份每段的指纹，开 App 后第一轮也能看出断在哪
+    const PREV_KEY = 'ovo_cache_diag_prev';
+    const hashText = text => { let h = 2166136261; const t = String(text || ''); for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ':' + t.length; };
+    function savePrint(chatId, segments) {
+        try {
+            const all = JSON.parse(localStorage.getItem(PREV_KEY) || '{}');
+            all[chatId] = segments.map(seg => ({ label: seg.label, h: hashText(seg.text), marked: seg.marked }));
+            const ids = Object.keys(all);
+            if (ids.length > 5) ids.slice(0, ids.length - 5).forEach(id => delete all[id]);
+            localStorage.setItem(PREV_KEY, JSON.stringify(all));
+        } catch (_) {}
+    }
+    function loadPrint(chatId) {
+        try { return (JSON.parse(localStorage.getItem(PREV_KEY) || '{}'))[chatId] || null; } catch (_) { return null; }
+    }
+
     function recordRequest(chatId, body) {
         if (!enabled() || !chatId || !body) return '';
         let report = '';
@@ -446,6 +462,23 @@
             const current = segmentsOf(body);
             const previous = lastRequests[chatId];
             lastRequests[chatId] = current;
+            const print = previous ? null : loadPrint(chatId);
+            savePrint(chatId, current);
+            if (!previous && print) {
+                // 只有指纹，能说出断在哪一段，说不出具体哪个字
+                const markedEnd = print.reduce((end, seg, i) => seg.marked ? i : end, -1);
+                const limit = markedEnd >= 0 ? markedEnd : print.length - 1;
+                let index = 0;
+                while (index <= limit && current[index] && hashText(current[index].text) === print[index].h) index++;
+                report = index > limit
+                    ? `（重新打开后的第一轮）上一轮的前缀完整保留（${limit + 1} 段），这一轮应该能命中缓存。`
+                    : `（重新打开后的第一轮）缓存从「${print[index].label}」断开，这一段和上次不一样。`;
+                localStorage.setItem(DIAG_KEY, report);
+                const line = document.getElementById('ovo-cache-diag');
+                if (line) line.textContent = report;
+                console.log('[OvoCacheMode]', report);
+                return report;
+            }
             if (!previous) return '';
             const markedEnd = previous.reduce((end, segment, i) => segment.marked ? i : end, -1);
             const limit = markedEnd >= 0 ? markedEnd : previous.length - 1;
