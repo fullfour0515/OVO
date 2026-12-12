@@ -377,7 +377,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
     const callRejectMatch = content.match(callRejectRegex);
     const callEventMatch = message.isCallEvent ? content.match(callEventRegex) : null;
     const reminderMsgMatch = message.isReminderMsg ? content.match(reminderMsgRegex) : null;
-    const musicEventMatch = message.isMusicEvent ? content.match(/^\[([^\]]+)\]$/) : null;
+    const musicEventMatch = message.isMusicEvent ? content.match(/^\[([\s\S]+)\]$/) : null;
 
     // 私聊消息正则
     const privateRegex = /^\[Private: (.*?) -> (.*?): ([\s\S]+?)\]$/;
@@ -471,7 +471,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         if (callInviteMatch) bubbleText = `${callInviteMatch[1]}向${callInviteMatch[2]}发起了${callInviteMatch[3]}通话`;
         if (callRejectMatch) bubbleText = `${callRejectMatch[1]}拒绝了${callRejectMatch[2]}的${callRejectMatch[3]}通话`;
         if (callEventMatch) bubbleText = callEventMatch[1];
-        if (musicEventMatch) bubbleText = musicEventMatch[1];
+        if (musicEventMatch) bubbleText = message.musicEventDisplay || musicEventMatch[1];
         if (reminderMsgMatch) bubbleText = content.replace(/^\[/, '').replace(/\]$/, '');
         // 如果消息携带了 theaterScenarioId，则气泡可点击跳转到对应小剧场
         if (message.theaterScenarioId) {

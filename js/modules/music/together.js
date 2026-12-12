@@ -1,7 +1,7 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
 // 一起听时，他每次回你，上下文带上歌手、歌名、最近 4 句歌词、播放列表附近 15 首和你最近喜欢的 15 首；
-// 没在一起听时，带你的每个歌单各 10 首和最近喜欢的 10 首，让他能挑歌放给你。
+// 没在一起听时只带一句搜歌提示；他搜歌没放成，聊天里记一条，告诉他原因，附上你每个歌单各 10 首和最近喜欢的 10 首让他挑。
 // 他写 [切歌：歌名] 从列出的歌里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
     'use strict';
@@ -25,13 +25,14 @@
     const userName = c => (c && (c.myName || c.myNickname)) || '我';
     const charName = c => (c && (c.realName || c.name)) || '他';
 
-    function pushEvent(character, text) {
+    // display：聊天里显示的短句（不给就显示全文），全文进他的上下文
+    function pushEvent(character, text, display = '') {
         if (!character || !Array.isArray(character.history)) return;
         const content = `[${text}]`;
         character.history.push({
             id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             role: 'system', content, parts: [{ type: 'text', text: content }],
-            timestamp: Date.now(), isMusicEvent: true
+            timestamp: Date.now(), isMusicEvent: true, ...(display ? { musicEventDisplay: display } : {})
         });
         Promise.resolve(typeof saveCharacter === 'function' ? saveCharacter(character.id) : saveData()).then(() => {
             if (typeof renderMessages === 'function' && typeof currentChatId !== 'undefined' && currentChatId === character.id) renderMessages(false, true);
@@ -79,9 +80,15 @@
     // 喜欢是按点的先后追加的，最近点的在最后
     const recentLiked = d => [...(d.liked || [])].reverse();
 
-    // 没在一起听：给他看她的歌单（每个 10 首）和最近喜欢的 10 首，可以切歌或搜歌放给她，一放就开始一起听。
+    // 没在一起听：只告诉他可以搜歌放给你听，不带歌单。一放成就开始一起听，之后就能看到歌词。
     function idlePrompt(character) {
-        if (!character || !P()) return '';
+        if (!character || !P() || !window.MusicProviders) return '';
+        const me = userName(character);
+        return `<listening_together>\n想放歌给${me}听，可以在回复里写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放，你们就开始一起听，之后你能看到正在放的歌和歌词。这个标记不会显示给${me}。\n</listening_together>`;
+    }
+
+    // 搜歌没放成时附给他：她每个歌单 10 首 + 最近喜欢的 10 首
+    function libraryDigest(character) {
         const me = userName(character), d = lib();
         const out = [];
         if (d) {
@@ -94,9 +101,8 @@
             const liked = take(recentLiked(d), LIKED_IDLE);
             if (liked.length) out.push(`${me}最近喜欢的歌（共 ${(d.liked || []).length} 首）：${liked.map(label).join('；')}`);
         }
-        const pickHint = out.length ? `想放上面的歌，写 [切歌：歌名] 或 [切歌：歌名 — 歌手]。\n` : '';
-        out.push(`想放歌给${me}听：${pickHint}想放别的，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放。一放你们就开始一起听，之后你能看到正在放的歌和歌词。这些标记不会显示给${me}。`);
-        return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
+        if (!out.length) return '';
+        return `${out.join('\n')}\n想放这些歌，写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，直接从${me}的曲库放。`;
     }
 
     function prompt(character) {
@@ -244,7 +250,12 @@
             pushEvent(character, `${charName(character)}搜到并切到了：${label(best)}`);
         } catch (e) {
             console.warn('[OvoMusicTogether] 搜歌失败', query, e);
-            window.showToast?.(`${charName(character)}想放「${query}」没放成：${e?.searchEmpty ? e.message : `出错了（${String(e?.message || e).slice(0, 80)}）`}`);
+            const why = e?.searchEmpty ? e.message : `出错了（${String(e?.message || e).slice(0, 80)}）`;
+            window.showToast?.(`${charName(character)}想放「${query}」没放成：${why}`);
+            // 记进聊天，他下一轮能看到没放成和原因；没在一起听时附上她的歌让他挑
+            const short = `${charName(character)}想放「${query}」，没放成：${why}`.replace(/[\[\]]/g, '');
+            const digest = activeFor(character) ? '' : libraryDigest(character);
+            pushEvent(character, digest ? `${short}\n${digest}` : short, digest ? short : '');
         }
     }
 
