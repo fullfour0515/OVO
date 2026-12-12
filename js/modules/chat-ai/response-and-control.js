@@ -559,7 +559,10 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
 
             // 如果是后台模式，跳过延迟，直接处理
             if (!isBackground) {
-                const delay = firstMessageProcessed ? (900 + Math.random() * 1300) : (400 + Math.random() * 400);
+                // 美化里「回复气泡一次全出」开着：不再一条条慢慢冒，只留一点点间隔让动画分得开
+                let instantBubbles = false;
+                try { instantBubbles = localStorage.getItem('ovoInstantBubbles') === '1'; } catch (_) {}
+                const delay = instantBubbles ? (firstMessageProcessed ? 80 : 0) : (firstMessageProcessed ? (900 + Math.random() * 1300) : (400 + Math.random() * 400));
                 await new Promise(resolve => setTimeout(resolve, delay));
                 if (replyOptions.shouldStop?.()) break;
                 

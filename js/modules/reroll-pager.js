@@ -472,6 +472,16 @@
             try { localStorage.setItem(COLOR_KEY, input.checked ? '1' : '0'); } catch (_) {}
             applyColor();
         });
+        // 同一组里再放一个：回复气泡一次全出（response-and-control.js 读 ovoInstantBubbles）
+        if (!document.getElementById('setting-instant-bubbles')) {
+            const row = document.createElement('div');
+            row.className = 'kkt-item';
+            row.innerHTML = '<label class="kkt-item-label" for="setting-instant-bubbles">回复气泡一次全出</label><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-instant-bubbles"><span class="kkt-slider"></span></label></div>';
+            group.appendChild(row);
+            const box = row.querySelector('input');
+            try { box.checked = localStorage.getItem('ovoInstantBubbles') === '1'; } catch (_) {}
+            box.addEventListener('change', () => { try { localStorage.setItem('ovoInstantBubbles', box.checked ? '1' : '0'); } catch (_) {} });
+        }
     }
 
     function init() {
