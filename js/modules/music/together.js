@@ -1,11 +1,11 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
-// 每次他在私聊里回你，上下文都带上歌手、歌名、最近 4 句歌词、播放列表和你的歌单；
+// 每次他在私聊里回你，上下文都带上歌手、歌名、最近 4 句歌词、播放列表附近 20 首和你的歌单（每个最多 20 首，喜欢的歌不带）；
 // 他写 [切歌：歌名] 从列表/歌单里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
     'use strict';
     const KEY = 'ovoMusicTogether';
-    const MAX_LISTED = 160;
+    const MAX_LISTED = 160, QUEUE_LISTED = 20, PER_PLAYLIST = 20;
 
     function read() {
         try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && v.id ? v : null; } catch (_) { return null; }
@@ -96,11 +96,12 @@
 
         let listed = 0;
         const seen = new Set();
-        const take = keys => keys.map(find).filter(Boolean).filter(tr => { if (seen.has(tr.key) || listed >= MAX_LISTED) return false; seen.add(tr.key); listed++; return true; });
+        // 每个歌单最多列 PER_PLAYLIST 首，她歌单多，全列过去太长
+        const take = (keys, limit = PER_PLAYLIST) => { let n = 0; return keys.map(find).filter(Boolean).filter(tr => { if (n >= limit || seen.has(tr.key) || listed >= MAX_LISTED) return false; seen.add(tr.key); listed++; n++; return true; }); };
         const queue = (d.queue || []);
         if (queue.length) {
             const ci = Math.max(0, queue.indexOf(d.current));
-            const from = Math.max(0, ci - 5), slice = queue.slice(from, from + 40);
+            const from = Math.max(0, ci - 5), slice = queue.slice(from, from + QUEUE_LISTED);
             const rows = slice.map(find).filter(Boolean).map((tr, i) => { seen.add(tr.key); listed++; return `${tr.key === d.current ? '▶ ' : '  '}${label(tr)}`; });
             out.push(`播放列表（共 ${queue.length} 首${queue.length > slice.length ? '，这里列出当前附近的' : ''}）：\n${rows.join('\n')}`);
         }
@@ -109,10 +110,9 @@
             if (rows.length) out.push(`${me}的歌单「${pl.name}」（${(pl.keys || []).length} 首）：${rows.map(label).join('；')}`);
             else if ((pl.keys || []).length) out.push(`${me}的歌单「${pl.name}」（${pl.keys.length} 首）`);
         });
-        const liked = take(d.liked || []);
-        if (liked.length) out.push(`${me}点了喜欢的歌：${liked.map(label).join('；')}`);
+        // 她点了喜欢的歌不给他看
 
-        out.push(`切歌：在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只从上面的播放列表和${me}的歌单里挑。\n搜歌：想放列表里没有的歌，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就接在当前这首后面放。\n这两个标记都不会显示给${me}。`);
+        out.push(`切歌：在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只从上面列出的歌里挑。\n搜歌：想放列表里没有的歌，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就接在当前这首后面放。\n这两个标记都不会显示给${me}。`);
         return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
     }
 
