@@ -350,5 +350,20 @@
         document.head.appendChild(link);
     }
 
-    window.OvoProactive = { capture, captureRequest, afterReply, sync, pullInbox, settings };
+    // 便携设置页用：改几个开关/分钟数，存下来、同步魔法屋里那张卡片，配好了服务就顺手同步上去
+    function patch(changes) {
+        const next = { ...settings(), ...changes };
+        if ('closedMinutes' in changes) next.closedMinutes = minutesOr(next.closedMinutes, 30);
+        if ('openMinutes' in changes) next.openMinutes = minutesOr(next.openMinutes, 60);
+        saveSettings(next);
+        document.getElementById(CARD_ID)?.querySelectorAll('[data-k]').forEach(input => {
+            const k = input.dataset.k;
+            if (!(k in changes)) return;
+            if (input.type === 'checkbox') input.checked = !!next[k]; else input.value = next[k];
+        });
+        if (!next.url || !next.token) return Promise.resolve(false);
+        return sync().then(() => { if (next.enabled) onVisible(); return true; });
+    }
+
+    window.OvoProactive = { capture, captureRequest, afterReply, sync, pullInbox, settings, patch };
 })();

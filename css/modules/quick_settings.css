@@ -1,0 +1,51 @@
+/* 聊天设置「便携」页 */
+.settings-tabs .settings-tab-item { min-width: 0; white-space: nowrap; }
+
+#setting-tab-quick .ovo-qs-note { margin: 4px 6px 10px; font-size: 12px; color: #999; line-height: 1.5; }
+#setting-tab-quick .ovo-qs-group + .ovo-qs-group { margin-top: 15px; }
+#setting-tab-quick .ovo-qs-title { padding: 14px 16px 4px; font-size: 13px; font-weight: 600; color: #555; display: flex; align-items: baseline; gap: 8px; }
+#setting-tab-quick .ovo-qs-sub { font-size: 11px; font-weight: 400; color: #aaa; }
+#setting-tab-quick .ovo-qs-pair { gap: 10px; }
+#setting-tab-quick .ovo-qs-pair input[type="number"] { width: 56px; text-align: center; border: none; background: rgba(0,0,0,0.05); border-radius: 6px; padding: 5px 4px; font-size: 14px; }
+#setting-tab-quick .ovo-qs-status { margin: 0; padding: 0 16px 10px; font-size: 11px; color: #999; min-height: 0; }
+#setting-tab-quick .ovo-qs-status:empty { display: none; }
+#setting-tab-quick .ovo-qs-persona { width: 100%; box-sizing: border-box; min-height: 160px; max-height: 420px; border: 1px solid #eee; border-radius: 8px; padding: 10px; font-size: 14px; line-height: 1.6; resize: vertical; }
+#setting-tab-quick .ovo-qs-stickers { display: flex; flex-wrap: wrap; gap: 8px; }
+#setting-tab-quick .ovo-qs-empty { font-size: 12px; color: #999; }
+
+#setting-tab-quick .ovo-qs-book { gap: 10px; cursor: pointer; }
+#setting-tab-quick .ovo-qs-book-icon { display: inline-flex; color: #2a3032; flex-shrink: 0; }
+#setting-tab-quick .ovo-qs-book-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#setting-tab-quick .ovo-qs-book-count { font-size: 13px; color: #999; flex-shrink: 0; }
+#setting-tab-quick .ovo-qs-book .kkt-switch { flex-shrink: 0; }
+
+.ovo-qs-tag { display: inline-block; flex-shrink: 0; font-size: 11px; line-height: 1; padding: 4px 7px; border-radius: 6px; background: rgba(66, 103, 178, 0.1); color: #4267b2; }
+.ovo-qs-tag.is-off { background: rgba(0,0,0,0.06); color: #999; }
+
+/* 点开书本后的条目页 */
+.ovo-qs-sheet { position: fixed; inset: 0; z-index: 3000; background: rgba(0,0,0,0); display: flex; align-items: flex-end; pointer-events: none; transition: background .25s ease; }
+.ovo-qs-sheet.visible { background: rgba(0,0,0,0.35); pointer-events: auto; }
+.ovo-qs-sheet-panel { width: 100%; max-height: 86vh; background: #f5f5f7; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); padding-bottom: env(safe-area-inset-bottom); }
+.ovo-qs-sheet.visible .ovo-qs-sheet-panel { transform: translateY(0); }
+.ovo-qs-sheet-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
+.ovo-qs-sheet-back { border: none; background: transparent; font-size: 28px; line-height: 1; padding: 0 8px 0 0; color: #2a3032; cursor: pointer; }
+.ovo-qs-sheet-title { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ovo-qs-sheet-count { font-size: 13px; color: #999; }
+.ovo-qs-sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 14px 18px; }
+.ovo-qs-entry { background: #fff; border-radius: 12px; margin-top: 10px; overflow: hidden; }
+.ovo-qs-entry.is-off .ovo-qs-entry-name { color: #aaa; }
+.ovo-qs-entry-row { display: flex; align-items: center; gap: 10px; padding: 13px 14px; }
+.ovo-qs-entry-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.ovo-qs-entry-name { min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ovo-qs-entry .kkt-switch { flex-shrink: 0; }
+.ovo-qs-entry-preview { display: none; padding: 0 14px 14px; font-size: 13px; line-height: 1.6; color: #666; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto; }
+.ovo-qs-entry.open .ovo-qs-entry-preview { display: block; }
+
+body.night-mode-active #setting-tab-quick .ovo-qs-title { color: #ccc; }
+body.night-mode-active #setting-tab-quick .ovo-qs-book-icon { color: #eee; }
+body.night-mode-active #setting-tab-quick .ovo-qs-persona { background: #1c1c1e; color: #eee; border-color: #3a3a3c; }
+body.night-mode-active #setting-tab-quick .ovo-qs-pair input[type="number"] { background: rgba(255,255,255,0.1); color: #eee; }
+body.night-mode-active .ovo-qs-sheet-panel { background: #1c1c1e; color: #eee; }
+body.night-mode-active .ovo-qs-sheet-back { color: #eee; }
+body.night-mode-active .ovo-qs-entry { background: #2c2c2e; }
+body.night-mode-active .ovo-qs-entry-preview { color: #bbb; }
