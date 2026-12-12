@@ -181,8 +181,13 @@
         const qName = norm(parts[0]), qArtist = norm(parts.slice(1).join(''));
         try {
             const keyword = parts.filter(Boolean).join(' ');
-            const result = await Prov.run('search', keyword, db.musicSettings?.source);
-            const tracks = Lib.remember(result?.tracks || []);
+            // 所有能搜的曲库一起搜（跟搜索页的曲库下拉同一份），当前选的曲库排最前，同分时优先它
+            const selected = Prov.get(db.musicSettings?.provider) || {};
+            const others = db.musicSettings?.fallback === false ? [] : Prov.all().filter(p => !p.key && p.id !== 'jerry' && p.search !== false).flatMap(p => p.sources || []);
+            const sources = [...new Set([db.musicSettings?.source, ...(selected.sources || []), ...others])].filter(src => src && src !== 'local');
+            if (!sources.length) sources.push('netease');
+            const settled = await Promise.allSettled(sources.map(src => Prov.run('search', keyword, src)));
+            const tracks = Lib.remember(settled.flatMap(r => r.status === 'fulfilled' ? (r.value?.tracks || []) : []));
             if (!tracks.length) throw new Error('empty');
             const score = tr => {
                 const n = norm(tr.name), a = norm(tr.artist); let sc = 0;
