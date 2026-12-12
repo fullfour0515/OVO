@@ -188,7 +188,12 @@
             if (!sources.length) sources.push('netease');
             const settled = await Promise.allSettled(sources.map(src => Prov.run('search', keyword, src)));
             const tracks = Lib.remember(settled.flatMap(r => r.status === 'fulfilled' ? (r.value?.tracks || []) : []));
-            if (!tracks.length) throw new Error('empty');
+            if (!tracks.length) {
+                // 说清楚是哪一步没成：接口全挂了，还是都说没有这首
+                const failed = settled.filter(r => r.status === 'rejected').map(r => String(r.reason?.message || r.reason || '')).filter(Boolean);
+                const why = failed.length === settled.length && failed.length ? `曲库都连不上：${failed[0].slice(0, 120)}` : '几个曲库都说没有这首';
+                throw Object.assign(new Error(why), { searchEmpty: true });
+            }
             const score = tr => {
                 const n = norm(tr.name), a = norm(tr.artist); let sc = 0;
                 if (n === qName) sc = 100; else if (n && qName && (n.includes(qName) || qName.includes(n))) sc = 50;
@@ -209,8 +214,9 @@
             if (!activeFor(character)) return;
             playTrack(best);
             pushEvent(character, `${charName(character)}搜到并切到了：${label(best)}`);
-        } catch (_) {
-            window.showToast?.(`${charName(character)}想放「${query}」，曲库里没搜到`);
+        } catch (e) {
+            console.warn('[OvoMusicTogether] 搜歌失败', query, e);
+            window.showToast?.(`${charName(character)}想放「${query}」没放成：${e?.searchEmpty ? e.message : `出错了（${String(e?.message || e).slice(0, 80)}）`}`);
         }
     }
 
