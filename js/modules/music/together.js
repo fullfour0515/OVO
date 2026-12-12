@@ -1,11 +1,12 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
-// 每次他在私聊里回你，上下文都带上歌手、歌名、最近 4 句歌词、播放列表附近 20 首和你的歌单（每个最多 20 首，喜欢的歌不带）；
-// 他写 [切歌：歌名] 从列表/歌单里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
+// 一起听时，他每次回你，上下文带上歌手、歌名、最近 4 句歌词、播放列表附近 15 首和你最近喜欢的 15 首；
+// 没在一起听时，带你的每个歌单各 10 首和最近喜欢的 10 首，让他能挑歌放给你。
+// 他写 [切歌：歌名] 从列出的歌里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
     'use strict';
     const KEY = 'ovoMusicTogether';
-    const MAX_LISTED = 160, QUEUE_LISTED = 20, PER_PLAYLIST = 20;
+    const QUEUE_LISTED = 15, LIKED_TOGETHER = 15, PER_PLAYLIST_IDLE = 10, LIKED_IDLE = 10;
 
     function read() {
         try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && v.id ? v : null; } catch (_) { return null; }
@@ -71,11 +72,31 @@
         return lines.slice(Math.max(0, idx - 3), idx + 1).map(l => l.text).join('\n');
     }
 
-    // 没在一起听：只告诉他可以搜歌放给你听（两行，不带歌单和正在放的歌）。他一搜到就自动进一起听，之后就能看到歌词。
+    // 从一串歌里取前 limit 首（跳过已经列过的）
+    function taker(seen) {
+        return (keys, limit) => { let n = 0; return (keys || []).map(find).filter(Boolean).filter(tr => { if (n >= limit || seen.has(tr.key)) return false; seen.add(tr.key); n++; return true; }); };
+    }
+    // 喜欢是按点的先后追加的，最近点的在最后
+    const recentLiked = d => [...(d.liked || [])].reverse();
+
+    // 没在一起听：给他看她的歌单（每个 10 首）和最近喜欢的 10 首，可以切歌或搜歌放给她，一放就开始一起听。
     function idlePrompt(character) {
-        if (!character || !P() || !window.MusicProviders) return '';
-        const me = userName(character);
-        return `<listening_together>\n想放歌给${me}听，可以在回复里写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放，你们就开始一起听，之后你能看到正在放的歌和歌词。这个标记不会显示给${me}。\n</listening_together>`;
+        if (!character || !P()) return '';
+        const me = userName(character), d = lib();
+        const out = [];
+        if (d) {
+            const take = taker(new Set());
+            (d.playlists || []).forEach(pl => {
+                const rows = take(pl.keys, PER_PLAYLIST_IDLE);
+                if (rows.length) out.push(`${me}的歌单「${pl.name}」（${(pl.keys || []).length} 首）：${rows.map(label).join('；')}`);
+                else if ((pl.keys || []).length) out.push(`${me}的歌单「${pl.name}」（${pl.keys.length} 首）`);
+            });
+            const liked = take(recentLiked(d), LIKED_IDLE);
+            if (liked.length) out.push(`${me}最近喜欢的歌（共 ${(d.liked || []).length} 首）：${liked.map(label).join('；')}`);
+        }
+        const pickHint = out.length ? `想放上面的歌，写 [切歌：歌名] 或 [切歌：歌名 — 歌手]。\n` : '';
+        out.push(`想放歌给${me}听：${pickHint}想放别的，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放。一放你们就开始一起听，之后你能看到正在放的歌和歌词。这些标记不会显示给${me}。`);
+        return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
     }
 
     function prompt(character) {
@@ -94,23 +115,17 @@
             out.push(ly ? `最近的歌词：\n${ly}` : (p?.state?.lyric?.length ? '还在前奏，没开唱。' : '这首歌暂时没拿到歌词。'));
         } else out.push('现在还没放歌。');
 
-        let listed = 0;
         const seen = new Set();
-        // 每个歌单最多列 PER_PLAYLIST 首，她歌单多，全列过去太长
-        const take = (keys, limit = PER_PLAYLIST) => { let n = 0; return keys.map(find).filter(Boolean).filter(tr => { if (n >= limit || seen.has(tr.key) || listed >= MAX_LISTED) return false; seen.add(tr.key); listed++; n++; return true; }); };
+        const take = taker(seen);
         const queue = (d.queue || []);
         if (queue.length) {
             const ci = Math.max(0, queue.indexOf(d.current));
-            const from = Math.max(0, ci - 5), slice = queue.slice(from, from + QUEUE_LISTED);
-            const rows = slice.map(find).filter(Boolean).map((tr, i) => { seen.add(tr.key); listed++; return `${tr.key === d.current ? '▶ ' : '  '}${label(tr)}`; });
+            const from = Math.max(0, Math.min(ci - 4, queue.length - QUEUE_LISTED)), slice = queue.slice(from, from + QUEUE_LISTED);
+            const rows = slice.map(find).filter(Boolean).map(tr => { seen.add(tr.key); return `${tr.key === d.current ? '▶ ' : '  '}${label(tr)}`; });
             out.push(`播放列表（共 ${queue.length} 首${queue.length > slice.length ? '，这里列出当前附近的' : ''}）：\n${rows.join('\n')}`);
         }
-        (d.playlists || []).forEach(pl => {
-            const rows = take(pl.keys || []);
-            if (rows.length) out.push(`${me}的歌单「${pl.name}」（${(pl.keys || []).length} 首）：${rows.map(label).join('；')}`);
-            else if ((pl.keys || []).length) out.push(`${me}的歌单「${pl.name}」（${pl.keys.length} 首）`);
-        });
-        // 她点了喜欢的歌不给他看
+        const liked = take(recentLiked(d), LIKED_TOGETHER);
+        if (liked.length) out.push(`${me}最近喜欢的歌（共 ${(d.liked || []).length} 首，上面列过的不重复）：${liked.map(label).join('；')}`);
 
         out.push(`切歌：在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只从上面列出的歌里挑。\n搜歌：想放列表里没有的歌，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就接在当前这首后面放。\n这两个标记都不会显示给${me}。`);
         return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
@@ -145,8 +160,16 @@
         const p = P();
         if (!p) return cleaned;
         if (!activeFor(character)) {
-            // 没在一起听时只认搜歌：他放了歌，就算一起听开始了
-            if (kind !== '搜歌' || !character) return cleaned;
+            // 没在一起听：他放了歌，就算一起听开始了
+            if (!character) return cleaned;
+            if (kind === '切歌') {
+                const t = pick(query);
+                if (!t) { void searchAndPlay(query, character, true); return cleaned; }
+                startSession(character);
+                playTrack(t);
+                pushEvent(character, `${charName(character)}放了：${label(t)}，开始一起听`);
+                return cleaned;
+            }
             void searchAndPlay(query, character, true);
             return cleaned;
         }
@@ -171,6 +194,13 @@
             }
             void Promise.resolve(p.play(t.key, { index: idx })).catch(() => {});
         } catch (_) {}
+    }
+
+    function startSession(character) {
+        if (read()) end(true);
+        const session = { id: character.id, startedAt: Date.now(), startedBy: 'char' };
+        localStorage.setItem(KEY, JSON.stringify(session));
+        try { window.dispatchEvent(new CustomEvent('ovo-music-together', { detail: session })); } catch (_) {}
     }
 
     // 列表里没有就去曲库搜，挑歌名歌手最贴的那首
@@ -204,10 +234,7 @@
             const best = tracks.reduce((b, tr) => score(tr) > score(b) ? tr : b, tracks[0]);
             Promise.resolve(Lib.save?.()).catch(() => {});
             if (startTogether) {
-                if (read()) end(true);
-                const session = { id: character.id, startedAt: Date.now(), startedBy: 'char' };
-                localStorage.setItem(KEY, JSON.stringify(session));
-                try { window.dispatchEvent(new CustomEvent('ovo-music-together', { detail: session })); } catch (_) {}
+                startSession(character);
                 playTrack(best);
                 pushEvent(character, `${charName(character)}搜歌放了：${label(best)}，开始一起听`);
                 return;
