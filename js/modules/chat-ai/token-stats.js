@@ -124,11 +124,44 @@ const ChatTokenStats = (() => {
         if (!mediaCache.has(key)) { mediaCache.set(key, imageTokens(imageSize(data))); if (mediaCache.size > 300) mediaCache.delete(mediaCache.keys().next().value); }
         return mediaCache.get(key);
     }
+    // Claude 兼容路径会把系统提示词改成一条以 [System Instruction] 开头的用户消息，再把相邻同边的消息用空行并成一条。
+    // 并完的长串和聊天记录逐条对不上，原来整条都被算成「额外请求内容」。这里按空行边界把聊天记录一段段认回来，
+    // [System Instruction] 那段算回系统（里面的世界书、人设照常认），剩下的才是额外内容。
+    function splitByHistory(value, texts) {
+        const isEdge = (i, end) => (i === 0 || value.startsWith('\n\n', i - 2)) && (end === value.length || value.startsWith('\n\n', end));
+        const counts = new Map();
+        texts.forEach(t => { if (t && t.trim()) counts.set(t, (counts.get(t) || 0) + 1); });
+        const claimed = [];
+        [...counts.keys()].sort((a, b) => b.length - a.length).forEach(h => {
+            let left = counts.get(h), from = 0, i;
+            while (left > 0 && (i = value.indexOf(h, from)) !== -1) {
+                const end = i + h.length;
+                if (isEdge(i, end) && !claimed.some(([s, e]) => i < e && end > s)) { claimed.push([i, end]); left--; from = end; }
+                else from = i + 1;
+            }
+        });
+        const sysAt = value.indexOf('[System Instruction]');
+        if (!claimed.length && sysAt < 0) return null;
+        claimed.sort((a, b) => a[0] - b[0]);
+        const pieces = []; let cursor = 0;
+        const rest = (a, b) => { const seg = value.slice(a, b); if (seg.trim()) pieces.push({ text: seg, key: seg.includes('[System Instruction]') ? 'systemRules' : 'extra' }); };
+        claimed.forEach(([a, b]) => { rest(cursor, a); pieces.push({ text: value.slice(a, b), key: 'shortTermMemory' }); cursor = b; });
+        rest(cursor, value.length);
+        return pieces;
+    }
     function documents(body, candidates = [], meta = {}) {
         const docs = []; let mediaCount = 0, mediaTokens = 0, messageCount = 0, index = 0, encodedMediaText = 0;
         const add = (value, key, role, messageId = '') => {
-            if (typeof value !== 'string' || !value) return; const text = cleanText(value);
-            if (meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'toolCalls' ? 'toolCalls' : 'extra';
+            if (typeof value !== 'string' || !value) return;
+            if (meta.historyTexts && !['system','developer','tools'].includes(role) && key !== 'toolCalls' && !meta.historyTexts.includes(value)) {
+                const pieces = splitByHistory(value, meta.historyTexts);
+                if (pieces) { pieces.forEach(piece => push(piece.text, piece.key, role, messageId, true)); return; }
+            }
+            push(value, key, role, messageId);
+        };
+        const push = (value, key, role, messageId = '', fixed = false) => {
+            const text = cleanText(value);
+            if (!fixed && meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'toolCalls' ? 'toolCalls' : 'extra';
             for (const m of text.matchAll(/data:(?:image|audio|video|application)\/[\w.+-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=\r\n]+/gi)) encodedMediaText += m[0].length;
             docs.push({ text, role, messageId, spans: spans(text, ['systemRules','extra','cot'].includes(key) ? candidates : [], key) });
         };
