@@ -98,6 +98,8 @@ function createMessageBubbleElement(message, isContinuous = false) {
         wrapper.className = 'message-wrapper received mcp-activity-wrapper';
         wrapper.dataset.id = id || '';
         wrapper.innerHTML = window.mcpManager.renderMessageCard(message);
+        // 编辑回复后移出上下文的工具调用，聊天里也不再显示那行「调用：…」
+        if (message.mcpActivity?.contextTrimmed) { wrapper.classList.add('mcp-context-trimmed'); wrapper.style.display = 'none'; }
         return wrapper;
     }
 
