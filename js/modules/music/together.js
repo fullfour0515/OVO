@@ -1,7 +1,8 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
 // 一起听时，他每次回你，上下文带上歌手、歌名、最近 4 句歌词、播放列表附近 15 首和你最近喜欢的 15 首；
-// 没在一起听时只带一句搜歌提示；他搜歌没放成，聊天里记一条，告诉他原因，附上你每个歌单各 10 首和最近喜欢的 10 首让他挑。
+// 没在一起听时，带你每个歌单各 10 首和最近喜欢的 10 首加搜歌提示。这段只临时挂在这一轮最后，不存进聊天记录，不会越堆越多。
+// 搜歌没放成，聊天里记一句没放成和原因（不带歌单），他下一轮知道。
 // 他写 [切歌：歌名] 从列出的歌里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
     'use strict';
@@ -80,11 +81,12 @@
     // 喜欢是按点的先后追加的，最近点的在最后
     const recentLiked = d => [...(d.liked || [])].reverse();
 
-    // 没在一起听：只告诉他可以搜歌放给你听，不带歌单。一放成就开始一起听，之后就能看到歌词。
+    // 没在一起听：她的歌单 + 搜歌提示，一放成就开始一起听，之后就能看到歌词。
     function idlePrompt(character) {
-        if (!character || !P() || !window.MusicProviders) return '';
+        if (!character || !P()) return '';
         const me = userName(character);
-        return `<listening_together>\n想放歌给${me}听，可以在回复里写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放，你们就开始一起听，之后你能看到正在放的歌和歌词。这个标记不会显示给${me}。\n</listening_together>`;
+        const digest = libraryDigest(character);
+        return `<listening_together>\n${digest ? digest + '\n' : ''}想放别的歌给${me}听，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放。一放你们就开始一起听，之后你能看到正在放的歌和歌词。这些标记不会显示给${me}。\n</listening_together>`;
     }
 
     // 搜歌没放成时附给他：她每个歌单 10 首 + 最近喜欢的 10 首
@@ -252,10 +254,9 @@
             console.warn('[OvoMusicTogether] 搜歌失败', query, e);
             const why = e?.searchEmpty ? e.message : `出错了（${String(e?.message || e).slice(0, 80)}）`;
             window.showToast?.(`${charName(character)}想放「${query}」没放成：${why}`);
-            // 记进聊天，他下一轮能看到没放成和原因；没在一起听时附上她的歌让他挑
+            // 记进聊天，他下一轮能看到没放成和原因
             const short = `${charName(character)}想放「${query}」，没放成：${why}`.replace(/[\[\]]/g, '');
-            const digest = activeFor(character) ? '' : libraryDigest(character);
-            pushEvent(character, digest ? `${short}\n${digest}` : short, digest ? short : '');
+            pushEvent(character, short);
         }
     }
 
