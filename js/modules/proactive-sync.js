@@ -193,7 +193,11 @@
                 const before = new Set((chat.history || []).map(m => m.id));
                 // 思考原文包回 <thinking>，交给 OVO 现成的思考块折叠显示，不进上下文
                 const raw = item.thinking ? `<thinking>${String(item.thinking).replace(/<\/?(thinking|think)>/gi, '')}</thinking>\n${item.text}` : item.text;
-                await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, { proactiveServer: true, createdAt: item.createdAt });
+                // VPS 发的时候已经推过一次了，拉回来入库不再弹本地通知
+                window.__ovoProactivePulling = (window.__ovoProactivePulling || 0) + 1;
+                try {
+                    await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, { proactiveServer: true, createdAt: item.createdAt });
+                } finally { window.__ovoProactivePulling--; }
                 (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; });
                 if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
                 done.add(item.id);

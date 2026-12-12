@@ -152,7 +152,7 @@ function addMessageBubble(message, targetChatId, targetChatType) {
     }
     
     // 如果需要发送系统级通知
-    if (shouldShowSystemNotification && mr.sysNotifEnabled && typeof showSystemNotification === 'function') {
+    if (shouldShowSystemNotification && mr.sysNotifEnabled && !window.__ovoProactivePulling && typeof showSystemNotification === 'function') {
         showSystemNotification({ title: notifTitle, body: notifBody, icon: notifIcon });
         // Server pushes are sent by server-side tasks to registered devices.
         // Sending this local notification back through the server would duplicate it.
