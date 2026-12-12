@@ -307,7 +307,7 @@ ${example(`<result>
             } else {
                 transferContext = '（暂无从聊天/记忆中解析到的转账或商城收支）';
             }
-            prompt += `你正在模拟角色「${char.realName}」的钱包账单。请根据以下信息生成一份合理、有沉浸感的账单。
+            prompt += `你正在模拟角色「${char.realName}」的钱包账单。这是 ${char.realName} 自己的钱包，不是我（${char.myName}）的：income 是 ${char.realName} 收到的钱，expense 是 ${char.realName} 花出去的钱，备注用 ${char.realName} 的口吻写，提到我的时候用Ta平时对我的称呼。请根据以下信息生成一份合理、有沉浸感的账单。
 
 【角色人设】\n${(char.persona || '无').slice(0, 800)}\n
 【用户人设】\n${(char.myPersona || '无').slice(0, 400)}\n
