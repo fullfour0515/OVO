@@ -96,6 +96,8 @@
             chatId: chat.id,
             lastUserAt: lastUserAt(chat),
             charName: chat.realName || chat.remarkName || '',
+            // 推送通知上显示的名字：魔法屋里填的通知发送者名，没填就用备注名
+            notifyName: String(db.magicRoom?.sysNotifSenderName || '').trim() || chat.remarkName || chat.realName || '',
             systemPrompt: textOf(first.content),
             messages: rest.map(m => ({
                 role: m.role === 'assistant' ? 'assistant' : 'user',

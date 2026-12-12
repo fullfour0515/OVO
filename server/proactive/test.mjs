@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, bubblesOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -48,8 +48,13 @@ assert.equal(result.item.thinking, '想她');
 const apiCall = calls.find(c => c.url === 'https://relay.example/v1/chat/completions');
 assert.equal(apiCall.body.messages[0].content, 'SYS');
 assert.match(apiCall.body.messages.at(-1).content, /2 小时/);
-assert.ok(calls.some(c => c.url === 'https://api.day.app/abc' && c.body.body === '醒了没 想你' && c.body.url));
-assert.ok(calls.some(c => c.url === 'http://127.0.0.1:1/send' && c.body.title === '小克'));
+// 一个气泡一条推送，按顺序
+assert.deepEqual(calls.filter(c => c.url === 'https://api.day.app/abc').map(c => c.body.body), ['醒了没', '想你']);
+assert.ok(calls.some(c => c.url === 'https://api.day.app/abc' && c.body.url));
+const sends = calls.filter(c => c.url === 'http://127.0.0.1:1/send');
+assert.deepEqual(sends.map(c => c.body.body), ['醒了没', '想你']);
+assert.ok(sends.every(c => c.body.title === '小克' && /^ovo-pro-[\w-]+-\d$/.test(c.body.tag)));
+assert.equal(new Set(sends.map(c => c.body.tag)).size, 2);
 
 // 刚发过，沉默计时从这条重新算
 assert.equal(whyNot(store.get(), Date.now(), context), '沉默时间还不够');
@@ -73,6 +78,9 @@ assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 17, 0), { quietStart: '00:30', qu
 assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 2, 0), { quietStart: '00:30', quietEnd: '08:30', timezone: 'Asia/Taipei' }), false);
 assert.equal(inQuietHours(Date.UTC(2026, 0, 1, 15, 0), { quietStart: '23:00', quietEnd: '07:00', timezone: 'Asia/Taipei' }), true);
 assert.equal(previewOf('[小克的表情包：抱抱]'), '[表情包]');
+assert.deepEqual(bubblesOf('[小克的消息：a]\n[小克的消息：b]'), ['a', 'b']);
+assert.deepEqual(bubblesOf([1,2,3,4,5,6,7,8].map(n => `[小克的消息：${n}]`).join('\n')), ['1', '2', '3', '4', '5', '6 7 8']);
+assert.deepEqual(bubblesOf('[小克的表情包：抱抱]'), ['[表情包]']);
 
 // 思考原文：reasoning_content 字段、Anthropic thinking 块都留下来
 const reply = body => async () => new Response(JSON.stringify(body), { status: 200 });

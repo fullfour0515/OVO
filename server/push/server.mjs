@@ -156,10 +156,11 @@ export function createPushServer({ clientToken, sendToken, publicKey, allowedOri
             if (route === '/send' && req.method === 'POST') {
                 if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 100 ||
                     typeof body.body !== 'string' || body.body.length > 500) throw new HttpError(400, '请提供通知标题（1–100 字符）和正文（最多 500 字符）');
+                if (body.tag !== undefined && (typeof body.tag !== 'string' || !/^[\w-]{1,64}$/.test(body.tag))) throw new HttpError(400, '通知标签无效');
                 if (body.deviceId !== undefined && (typeof body.deviceId !== 'string' || !/^[a-f0-9]{64}$/.test(body.deviceId))) throw new HttpError(400, '设备 ID 无效');
                 const ids = body.deviceId ? [body.deviceId] : store.entries().map(([id]) => id);
                 if (!ids.length) throw new HttpError(404, '没有已登记的设备');
-                const results = await Promise.all(ids.map(id => deliver(id, { title: body.title, body: body.body })));
+                const results = await Promise.all(ids.map(id => deliver(id, { title: body.title, body: body.body, ...(body.tag ? { tag: body.tag } : {}) })));
                 const counts = Object.fromEntries(['accepted', 'expired', 'failed', 'missing'].map(name => [name, results.filter(v => v === name).length]));
                 return reply(counts.accepted ? 200 : (counts.failed ? 502 : 404), counts);
             }

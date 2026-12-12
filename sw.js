@@ -280,7 +280,7 @@ self.addEventListener('push', (event) => {
             body: data.body || '',
             icon: data.icon || undefined,
             badge: data.badge || undefined,
-            tag: 'ovo-push',
+            tag: typeof data.tag === 'string' && data.tag ? data.tag : 'ovo-push',
             renotify: true,
             vibrate: [200, 100, 200],
         })

@@ -109,6 +109,7 @@ function cleanSnapshot(value) {
     return {
         chatId: value.chatId,
         charName: String(value.charName || '').slice(0, 100),
+        notifyName: String(value.notifyName || '').slice(0, 100),
         systemPrompt: value.systemPrompt,
         messages,
         lastMessageAt: Number(value.lastMessageAt) || Date.now()
@@ -276,6 +277,14 @@ export async function generate(api, prompt, fetchImpl = fetch, options = {}) {
 
 // ---------- 推送 ----------
 
+// 推送用：一个气泡一条，最多 6 条，多出来的并进最后一条
+export function bubblesOf(text, max = 6) {
+    const said = [...String(text).matchAll(/\[[^\[\]]*?的消息[：:]([\s\S]+?)\]/g)].map(match => match[1].replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!said.length) return [previewOf(text)];
+    const list = said.length > max ? [...said.slice(0, max - 1), said.slice(max - 1).join(' ')] : said;
+    return list.map(line => line.length > 120 ? line.slice(0, 119) + '…' : line);
+}
+
 export function previewOf(text) {
     const said = [...String(text).matchAll(/\[[^\[\]]*?的消息[：:]([\s\S]+?)\]/g)].map(match => match[1].trim());
     let preview = said.length ? said.join(' ') : String(text)
@@ -286,13 +295,13 @@ export function previewOf(text) {
     return preview.length > 120 ? preview.slice(0, 119) + '…' : preview || '发来一条消息';
 }
 
-export async function notify(push, title, body, fetchImpl = fetch) {
+export async function notify(push, title, body, fetchImpl = fetch, tag = '') {
     const results = [];
     if (push.url && push.token) {
         try {
             const response = await fetchImpl(`${push.url.replace(/\/+$/, '')}/send`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${push.token}` },
-                body: JSON.stringify({ title: title.slice(0, 100), body: body.slice(0, 500) }), signal: AbortSignal.timeout(15000)
+                body: JSON.stringify({ title: title.slice(0, 100), body: body.slice(0, 500), ...(tag ? { tag } : {}) }), signal: AbortSignal.timeout(15000)
             });
             results.push(`webpush:${response.status}`);
         } catch (error) { results.push(`webpush:${error.message}`); }
@@ -422,7 +431,13 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
             next.retryAfter = 0;
             next.lastRun = { at: item.createdAt, result: '已生成', ...checked, ...routeInfo };
         });
-        const pushed = await notify(push, state.snapshot.charName || 'OVO', previewOf(text), fetchImpl);
+        const title = state.snapshot.notifyName || state.snapshot.charName || 'OVO';
+        const bubbles = bubblesOf(text);
+        const pushed = [];
+        for (const [i, line] of bubbles.entries()) {
+            if (i) await new Promise(resolve => setTimeout(resolve, 400));
+            pushed.push(...await notify(push, title, line, fetchImpl, bubbles.length > 1 ? `ovo-pro-${item.id.slice(0, 8)}-${i}` : ''));
+        }
         store.update(next => { next.lastRun.push = pushed; });
         return { sent: true, item, pushed };
     } catch (error) {
