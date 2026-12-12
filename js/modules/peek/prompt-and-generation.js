@@ -233,11 +233,13 @@ ${diaryContext ? `- 长期记忆（日记总结）：\n${diaryContext}` : ''}
 
 ---
 
-任务：想象如果你们在童年时期就认识，会是怎样的场景。请基于角色和用户的真实背景，生成${thMin}-${thMax}个不同年龄段的"时光想说"。
+任务：想象如果 ${char.realName} 和 ${char.myName} 在童年时期就认识，会是怎样的场景。请基于两人的真实背景，生成${thMin}-${thMax}个不同年龄段的"时光想说"。
+
+视角：全部由 ${char.realName} 来写，用 ${char.realName} 的第一人称。文中的「我」= ${char.realName}，「你」= 小时候的 ${char.myName}。characterSelfDescription 写的是 ${char.realName} 自己小时候的样子，不是 ${char.myName} 的。
 
 对于每个年龄段：
 1. 选择一个具体年龄（如5岁、8岁、12岁等）- 根据人设灵活选择，不要固定
-2. 描述那个年龄段的你（角色自己）是什么样的
+2. 描述那个年龄段的 ${char.realName} 自己是什么样的
 3. 想象遇见那个年龄段的${char.myName}会怎样
 4. 想对小时候的${char.myName}说什么
 5. 想和小时候的${char.myName}做什么
@@ -256,7 +258,7 @@ ${example(`<result>
       <userAge>5岁的你</userAge>
       <characterAge>6岁的我</characterAge>
       <title>如果遇见5岁的你</title>
-      <characterSelfDescription>那时候的我...[详细描述角色自己那个年龄段的状态、性格、处境等，100-150字]</characterSelfDescription>
+      <characterSelfDescription>那时候的我...[${char.realName}描述自己那个年龄段的状态、性格、处境等，100-150字]</characterSelfDescription>
       <whatToSay>想对你说...[角色想对小时候用户说的话，50-100字]</whatToSay>
       <whatToDo>想和你...[想陪小时候用户做的事，50-80字]</whatToDo>
       <emotion>温柔</emotion>
