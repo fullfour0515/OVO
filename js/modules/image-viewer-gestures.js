@@ -1,5 +1,5 @@
 // 大图查看器的手势：图片自己缩放，不再让整个页面跟着缩。
-// 双击图片放大/还原，两指捏合缩放，放大后单指拖动；点黑色空白处关闭。
+// 双击图片放大/还原，两指捏合缩放，放大后单指拖动；点黑色空白处关闭，单击图片也关闭。
 // iOS 会无视 user-scalable=no，双击会把整页放大、关闭按钮被挤出屏幕，所以打开和关闭时都把页面缩放复位。
 (function () {
     'use strict';
@@ -24,6 +24,11 @@
         #full-image-modal { touch-action: none; overscroll-behavior: contain; -webkit-user-select: none; user-select: none; }
         #full-image-modal img#full-image-view { -webkit-user-drag: none; will-change: transform; }
         #full-image-modal .full-image-actions, #full-image-modal #full-image-version-switcher { z-index: 6; }
+        /* 盖满整个屏幕，不跟着某个页面的高度走；长图也不超出屏幕 */
+        #full-image-modal { position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; }
+        #full-image-modal img#full-image-view { max-width: 100vw !important; max-height: 100vh !important; max-height: 100dvh !important; }
+        /* 原来是白色半透明按钮，浅色图片上看不见：垫一层深色 */
+        #full-image-modal .full-image-actions button { background: rgba(0,0,0,0.5) !important; box-shadow: 0 0 0 1px rgba(255,255,255,0.25), 0 2px 8px rgba(0,0,0,0.35) !important; }
     `;
     document.head.appendChild(style);
     document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
@@ -39,6 +44,8 @@
         let pinch = null, pan = null;
         let lastTap = 0, lastTapX = 0, lastTapY = 0;
         let downAt = null, moved = false;
+        let tapTimer = null;
+        const cancelTap = () => { if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; } };
 
         function apply(animate) {
             img.style.transition = animate ? 'transform 0.25s ease' : 'none';
@@ -131,12 +138,15 @@
             const isDouble = now - lastTap < DOUBLE_TAP_MS && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 40;
             if (isDouble) {
                 lastTap = 0;
+                cancelTap();
                 if (scale > 1) { scale = 1; tx = 0; ty = 0; } else zoomAt(2.5, e.clientX, e.clientY);
                 apply(true);
             } else {
                 lastTap = now; lastTapX = e.clientX; lastTapY = e.clientY;
-                // 点在图片外的黑色区域、且没放大：关闭
+                // 点在图片外的黑色区域、且没放大：马上关闭
                 if (!downAt.onImg && scale === 1) { lastTap = 0; close(); }
+                // 点图片本身：等一下看是不是双击，不是就关闭（长图铺满屏幕时没有黑边可点）
+                else { cancelTap(); tapTimer = setTimeout(() => { tapTimer = null; if (modal.classList.contains('visible')) close(); }, DOUBLE_TAP_MS + 20); }
             }
             downAt = null;
         }
@@ -161,6 +171,7 @@
             const visible = modal.classList.contains('visible');
             if (visible === wasVisible) return;
             wasVisible = visible;
+            cancelTap();
             reset();
             resetPageZoom();
         }).observe(modal, { attributes: true, attributeFilter: ['class'] });
