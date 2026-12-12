@@ -1192,6 +1192,10 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 const toolThinking = requestBody.__ovoThinking;
                 const toolBaseLength = initialMessages.length;
                 let lastToolDefinitions = [];
+                // 思维链实时小框（开关关着时 token 为 null，下面都不做事）
+                const mcpThinkLive = !isBackground && window.OvoThinkingLive ? window.OvoThinkingLive : null;
+                const mcpThinkToken = mcpThinkLive ? mcpThinkLive.begin(chatId, chatType) : null;
+                let mcpLiveHasThinking = false;
                 const sendToolAwareRequest = async input => {
                     let toolRequestBody;
                     let toolEndpoint;
@@ -1302,25 +1306,70 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     if (!toolTokenRecords.length && window.OvoCacheMode) { try { window.OvoCacheMode.recordRequest(chat.id, toolRequestBody); } catch (error) { /* 诊断失败不影响回复 */ } }
                     if (!toolTokenRecords.length && chatType === 'private' && window.OvoProactive?.captureRequest) window.OvoProactive.captureRequest(chat, { protocol: toolProtocol === 'anthropic' && provider !== 'gemini' ? 'anthropic' : toolProtocol, body: toolRequestBody });
                     const toolTokenRecord = typeof recordChatTokenRequest === 'function' ? recordChatTokenRequest(chat, chatType, toolRequestBody, apiConfig, { history: historySlice, systemPrompt, scope: 'tools', roundId: replyTask?.id || '' }) : null;
-                    let toolResponse;
-                    traceStage(`带工具的第 ${toolTokenRecords.length + 1} 轮：等他整轮想完写完（这种不会边想边出字）`);
-                    touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
-                    try { toolResponse = await fetchRetryingStaleConnection(toolEndpoint, {
+                    const roundNo = toolTokenRecords.length + 1;
+                    const sendRound = body => fetchRetryingStaleConnection(toolEndpoint, {
                         method: 'POST',
                         headers: toolHeaders || (provider === 'gemini' ? { 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }),
-                        body: JSON.stringify(toolRequestBody),
+                        body: JSON.stringify(body),
                         signal
-                    }); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
+                    });
+                    let payload = null;
+                    let streamedThisRound = false;
+                    // Claude 原生协议：这一轮也走流式，思考边想边进小框；流里出任何岔子就退回下面的非流式重来这一轮
+                    if (toolHeaders && streamEnabled) {
+                        traceStage(`带工具的第 ${roundNo} 轮：边想边收`);
+                        touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
+                        let streamResponse;
+                        try { streamResponse = await sendRound({ ...toolRequestBody, stream: true }); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
+                        if (toolTokenRecord) { toolTokenRecord.status = streamResponse.ok ? 'responded' : 'failed'; toolTokenRecord.headersAt = Date.now(); }
+                        if (!streamResponse.ok) throw new Error(`MCP 工具回合 API 错误：${streamResponse.status} ${(await streamResponse.text()).slice(0, 300)}`);
+                        let roundThought = false;
+                        let roundText = '';
+                        try {
+                            payload = await readAnthropicToolStream(streamResponse, {
+                                signal,
+                                onProgress: () => touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS),
+                                onThinking: delta => {
+                                    if (!mcpThinkToken || !delta) return;
+                                    if (!roundThought && mcpLiveHasThinking) mcpThinkLive.pushNative(mcpThinkToken, '\n\n');
+                                    roundThought = true; mcpLiveHasThinking = true;
+                                    mcpThinkLive.pushNative(mcpThinkToken, delta);
+                                },
+                                onText: delta => {
+                                    roundText += delta;
+                                    if (mcpThinkToken && !mcpLiveHasThinking) mcpThinkLive.pushTagged(mcpThinkToken, roundText);
+                                }
+                            });
+                            streamedThisRound = true;
+                        } catch (error) {
+                            if ((signal && signal.aborted) || (error && error.name === 'AbortError')) throw error;
+                            console.warn('[MCP] 流式工具回合没收完整，这一轮改用非流式重来', error);
+                            payload = null;
+                        }
+                    }
+                    if (!payload) {
+                    let toolResponse;
+                    traceStage(`带工具的第 ${roundNo} 轮：等他整轮想完写完（这种不会边想边出字）`);
+                    touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
+                    try { toolResponse = await sendRound(toolRequestBody); } catch (error) { if (toolTokenRecord) toolTokenRecord.status = 'failed'; throw error; }
                     if (toolTokenRecord) { toolTokenRecord.status = toolResponse.ok ? 'responded' : 'failed'; toolTokenRecord.headersAt = Date.now(); }
-                    traceStage(`第 ${toolTokenRecords.length + 1} 轮连上了，正在收完整回复`);
+                    traceStage(`第 ${roundNo} 轮连上了，正在收完整回复`);
                     touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS);
                     if (!toolResponse.ok) throw new Error(`MCP 工具回合 API 错误：${toolResponse.status} ${(await toolResponse.text()).slice(0, 300)}`);
-                    const payload = await toolResponse.json();
+                    payload = await toolResponse.json();
+                    }
                     if (toolTokenRecord && typeof captureChatTokenUsage === 'function') captureChatTokenUsage(chat, payload, toolTokenRecord);
                     if (toolTokenRecord) { toolTokenRecord.doneAt = Date.now(); toolTokenRecord.firstOutputAt = toolTokenRecord.doneAt; toolTokenRecords.push(toolTokenRecord); }
                     try {
                         const extractedTool = extractAiProviderResponse(payload, toolHeaders ? 'anthropic' : provider === 'gemini' ? 'gemini' : 'openai');
-                        if (extractedTool && extractedTool.reasoning && extractedTool.reasoning.trim()) toolReasoning.push(extractedTool.reasoning.trim());
+                        if (extractedTool && extractedTool.reasoning && extractedTool.reasoning.trim()) {
+                            toolReasoning.push(extractedTool.reasoning.trim());
+                            // 没走流式的这一轮：想完一次性放进小框
+                            if (mcpThinkToken && !streamedThisRound) {
+                                mcpThinkLive.pushNative(mcpThinkToken, (mcpLiveHasThinking ? '\n\n' : '') + extractedTool.reasoning.trim());
+                                mcpLiveHasThinking = true;
+                            }
+                        }
                     } catch (error) { console.warn('[MCP] reasoning extract failed', error); }
                     touchReplyProgress();
                     try {
@@ -1362,7 +1411,14 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         toolCalls: (assistantMessage.tool_calls || []).map(call => ({ id: call.id, name: call.function && call.function.name, arguments: call.function && call.function.arguments }))
                     };
                 };
-                let mcpResponse = await window.McpChatOrchestrator.run({ chat, messages: initialMessages, signal, send: sendToolAwareRequest });
+                let mcpResponse;
+                try {
+                    mcpResponse = await window.McpChatOrchestrator.run({ chat, messages: initialMessages, signal, send: sendToolAwareRequest });
+                } catch (error) {
+                    if (mcpThinkToken) mcpThinkLive.abort(mcpThinkToken);
+                    throw error;
+                }
+                if (mcpThinkToken) mcpThinkLive.finish(mcpThinkToken);
                 // 手写思维链：调工具那几轮写的 <thinking> 也收回来，不然最后的回复里没有，小苹果就没了
                 if (mcpResponse && !/<(thinking|think)>/i.test(mcpResponse)) {
                     const tagged = [];
@@ -1583,6 +1639,99 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             }
         }
     }
+}
+
+// 带工具的 Anthropic 回合用流式收：把事件流拼回和非流式一模一样的整包（content 块、usage、stop_reason），
+// 后面的代码照旧读。思考的签名、工具参数的 JSON 碎片都在这里拼；拼不对就抛错，外面退回非流式重来这一轮。
+async function readAnthropicToolStream(response, { signal = null, onThinking = null, onText = null, onProgress = null } = {}) {
+    if (!response.body || typeof response.body.getReader !== 'function') throw new Error('stream body unavailable');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const blocks = [];
+    const partialJson = new Map();
+    let message = null;
+    let usage = {};
+    let stopReason = null;
+    let stopSequence = null;
+    let buffer = '';
+    let finished = false;
+    const handle = data => {
+        if (!data || data === '[DONE]') return;
+        const event = JSON.parse(data);
+        switch (event.type) {
+            case 'message_start':
+                message = event.message || {};
+                usage = { ...(message.usage || {}) };
+                break;
+            case 'content_block_start': {
+                const block = { ...(event.content_block || {}) };
+                if (block.type === 'text') block.text = block.text || '';
+                if (block.type === 'thinking') { block.thinking = block.thinking || ''; block.signature = block.signature || ''; }
+                if (block.type === 'tool_use') partialJson.set(event.index, '');
+                blocks[event.index] = block;
+                break;
+            }
+            case 'content_block_delta': {
+                const block = blocks[event.index];
+                const delta = event.delta || {};
+                if (!block) throw new Error('delta before block start');
+                if (delta.type === 'text_delta') { block.text = (block.text || '') + (delta.text || ''); if (onText) onText(delta.text || ''); }
+                else if (delta.type === 'thinking_delta') { block.thinking = (block.thinking || '') + (delta.thinking || ''); if (onThinking) onThinking(delta.thinking || ''); }
+                else if (delta.type === 'signature_delta') block.signature = (block.signature || '') + (delta.signature || '');
+                else if (delta.type === 'input_json_delta') partialJson.set(event.index, (partialJson.get(event.index) || '') + (delta.partial_json || ''));
+                else if (delta.type === 'citations_delta') { block.citations = [...(block.citations || []), delta.citation]; }
+                break;
+            }
+            case 'content_block_stop': {
+                const block = blocks[event.index];
+                if (block && block.type === 'tool_use' && partialJson.has(event.index)) {
+                    const raw = partialJson.get(event.index);
+                    block.input = raw && raw.trim() ? JSON.parse(raw) : (block.input || {});
+                    partialJson.delete(event.index);
+                }
+                break;
+            }
+            case 'message_delta':
+                if (event.delta) { stopReason = event.delta.stop_reason ?? stopReason; stopSequence = event.delta.stop_sequence ?? stopSequence; }
+                if (event.usage) usage = { ...usage, ...event.usage };
+                break;
+            case 'message_stop':
+                finished = true;
+                break;
+            case 'error':
+                throw new Error(`stream error: ${event.error?.type || ''} ${event.error?.message || ''}`.trim());
+            default:
+                break;
+        }
+    };
+    const processBlock = raw => {
+        const data = raw.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
+        if (data) handle(data.trim());
+    };
+    const abortRead = () => { void reader.cancel(signal && signal.reason ? signal.reason : undefined).catch(() => {}); };
+    if (signal) { if (signal.aborted) abortRead(); else signal.addEventListener('abort', abortRead, { once: true }); }
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (onProgress) onProgress();
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split(/\r?\n\r?\n/);
+            buffer = parts.pop();
+            for (const part of parts) processBlock(part);
+            if (finished) { await reader.cancel().catch(() => {}); break; }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim() && !finished) processBlock(buffer);
+    } finally {
+        if (signal) signal.removeEventListener('abort', abortRead);
+    }
+    if (signal && signal.aborted) throw signal.reason || new DOMException('The operation was aborted.', 'AbortError');
+    if (!message || !finished) throw new Error('stream ended early');
+    if (partialJson.size) throw new Error('tool input incomplete');
+    const content = blocks.filter(Boolean);
+    if (content.some(block => block.type === 'thinking' && !block.signature)) throw new Error('thinking signature missing');
+    return { ...message, content, stop_reason: stopReason, stop_sequence: stopSequence, usage };
 }
 
 async function processStream(response, chat, apiType, targetChatId, targetChatType, isBackground = false, isCharBlockedMonologue = false, replyTask = null, signal = null, onProgress = null) {
