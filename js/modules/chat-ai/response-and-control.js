@@ -570,6 +570,37 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
                 const characterName = withdrawMatch[1];
                 const originalContent = withdrawMatch[2];
 
+                // 撤回的是刚发出去的那条：直接把原气泡改成撤回，不再另造一条再撤（原来会留下原气泡）
+                const normWithdraw = t => String(t || '')
+                    .replace(/^\[[^\]]*?的消息：([\s\S]*)\]$/, '$1')
+                    .replace(/\s+/g, '')
+                    .replace(/[。.!！?？~～…]+$/, '');
+                const wantText = normWithdraw(originalContent);
+                const wantSender = targetChatType === 'group' ? findReplyMember(characterName) : null;
+                let existingMsg = null;
+                if (wantText) {
+                    const recent = chat.history.slice(-12).reverse();
+                    existingMsg = recent.find(m => {
+                        if (!m || m.role !== 'assistant' || m.isWithdrawn || m.isThinking) return false;
+                        if (targetChatType === 'group' && wantSender && m.senderId !== wantSender.id) return false;
+                        const have = normWithdraw(m.content);
+                        if (!have) return false;
+                        if (have === wantText) return true;
+                        return wantText.length >= 6 && have.length >= 6 && (have.includes(wantText) || wantText.includes(have));
+                    }) || null;
+                }
+                if (existingMsg) {
+                    const keptText = String(existingMsg.content || '').replace(/^\[[^\]]*?的消息：([\s\S]*)\]$/, '$1') || originalContent;
+                    setTimeout(async () => {
+                        existingMsg.originalContent = keptText;
+                        existingMsg.isWithdrawn = true;
+                        existingMsg.content = `[${characterName}撤回了一条消息：${keptText}]`;
+                        await saveReplyTargetChat();
+                        if (currentChatId === chat.id) renderMessages(false, true);
+                    }, 2000);
+                    continue;
+                }
+
                 const normalContent = `[${characterName}的消息：${originalContent}]`;
                 
                 const message = {
