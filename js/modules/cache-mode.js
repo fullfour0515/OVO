@@ -273,6 +273,27 @@
             try { localStorage.setItem(TTL_KEY, input.checked ? '1h' : '5m'); } catch (_) { /* 写不进去就保持默认 1 小时 */ }
             if (typeof showToast === 'function') showToast(input.checked ? '缓存保留 1 小时' : '缓存保留 5 分钟');
         });
+        mountNativeSystemSwitch(item);
+    }
+
+    const NATIVE_SYSTEM_ID = 'ovo-claude-native-system-switch';
+    function mountNativeSystemSwitch(afterRow) {
+        if (document.getElementById(NATIVE_SYSTEM_ID)) return;
+        const item = document.createElement('div');
+        item.className = 'kkt-item';
+        item.innerHTML =
+            '<div class="kkt-item-label" style="display:block; min-width:0;">Claude 系统提示词放系统位置' +
+            '<p class="kkt-item-hint">只对 Claude 原生接口生效。关着：人设、世界书当成对话里第一条消息发；开着：放进 Claude 的系统字段。切换后第一轮缓存要重新写一次</p></div>' +
+            '<div class="kkt-item-control"><label class="kkt-switch">' +
+            `<input type="checkbox" id="${NATIVE_SYSTEM_ID}"><span class="kkt-slider"></span>` +
+            '</label></div>';
+        afterRow.parentNode.insertBefore(item, afterRow.nextSibling);
+        const input = item.querySelector('input');
+        try { input.checked = localStorage.getItem('ovo_claude_native_system') === '1'; } catch (_) { input.checked = false; }
+        input.addEventListener('change', () => {
+            try { localStorage.setItem('ovo_claude_native_system', input.checked ? '1' : '0'); } catch (_) { /* 写不进去就保持关 */ }
+            if (typeof showToast === 'function') showToast(input.checked ? '系统提示词放进系统位置' : '系统提示词按老样子发');
+        });
     }
 
     if (!mountSwitch()) {

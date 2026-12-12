@@ -1088,7 +1088,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             messages = protectedTurn.messages;
             if (protectedTurn.protectedCount !== latestTurnIds.length) throw new Error('最新轮次保护失败：当前用户消息在请求组装阶段缺失');
         }
-        const outgoingMessages = normalizeMessagesForProvider(messages, provider);
+        const keepLeadingSystem = provider === 'claude' && typeof ovoClaudeNativeSystemEnabled === 'function' && ovoClaudeNativeSystemEnabled()
+            && typeof resolveApiProtocol === 'function' && resolveApiProtocol(apiConfig) === 'anthropic';
+        const outgoingMessages = normalizeMessagesForProvider(messages, provider, { keepLeadingSystem });
         requestBody = {
             model: model, 
             messages: outgoingMessages, 

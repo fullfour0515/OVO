@@ -1160,15 +1160,25 @@ function mergeAdjacentCompatMessages(messages) {
     return merged;
 }
 
-function normalizeMessagesForProvider(messages, provider) {
+// 「Claude 系统提示词放系统位置」开关（API 设置 → 主模型，缓存开关下面，存本机）
+function ovoClaudeNativeSystemEnabled() {
+    try { return localStorage.getItem('ovo_claude_native_system') === '1'; } catch (_) { return false; }
+}
+
+function normalizeMessagesForProvider(messages, provider, options = {}) {
     const list = Array.isArray(messages) ? messages : [];
+    // 走 Claude 原生接口且开关开着时：开头那段系统提示词保持 system，交给 Claude 的系统字段；
+    // 对话中间插的系统消息（按深度插的世界书、思维链指令）还按老样子包成用户消息，位置和缓存都不变
+    let leading = true;
     const mapped = list.map(msg => {
         if (!msg) return null;
         const originalRole = msg.role === 'char' ? 'assistant' : msg.role;
         let nextRole = originalRole;
         let nextContent = msg.content;
+        const keepAsSystem = !!options.keepLeadingSystem && leading && originalRole === 'system';
+        if (originalRole !== 'system') leading = false;
 
-        if (provider === 'claude') {
+        if (provider === 'claude' && !keepAsSystem) {
             if (originalRole === 'assistant' || originalRole === 'user') {
                 nextRole = originalRole;
             } else if (originalRole === 'system') {
