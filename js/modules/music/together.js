@@ -191,7 +191,8 @@
             if (!tracks.length) {
                 // 说清楚是哪一步没成：接口全挂了，还是都说没有这首
                 const failed = settled.filter(r => r.status === 'rejected').map(r => String(r.reason?.message || r.reason || '')).filter(Boolean);
-                const why = failed.length === settled.length && failed.length ? `曲库都连不上：${failed[0].slice(0, 120)}` : '几个曲库都说没有这首';
+                const notes = settled.flatMap(r => r.status === 'fulfilled' ? (r.value?.notes || []) : []);
+                const why = failed.length === settled.length && failed.length ? `曲库都连不上：${failed[0].slice(0, 120)}` : `几个曲库都说没有这首${notes.length ? `（${notes.slice(0, 2).join('；').slice(0, 160)}）` : ''}`;
                 throw Object.assign(new Error(why), { searchEmpty: true });
             }
             const score = tr => {

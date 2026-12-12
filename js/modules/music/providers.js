@@ -94,8 +94,18 @@
                     value = { url: audio, provider: p.id, quality: String(v.quality || v.br || v.bitrate || ''), trial: !!v.freeTrialInfo };
                 } else if (type === 'lrc') value = { lyric: typeof data === 'string' ? data : data?.lrc?.lyric || data?.lyric || data?.data?.lyric || '', translation: data?.tlyric?.lyric || data?.tlyric || '' };
                 else {
-                    const items = list(data).map(r => normalize(r, p, source)).filter(Boolean);
+                    const rawItems = list(data);
+                    const items = rawItems.map(r => normalize(r, p, source)).filter(Boolean);
                     if (!items.length) {
+                        // 返回了东西却一首都认不出：多半是接口改了字段，记下字段名方便查
+                        if (type === 'search' && rawItems.length) {
+                            const sample = rawItems[0] && typeof rawItems[0] === 'object' ? rawItems[0] : {};
+                            let params = '';
+                            try { params = sample.url ? [...new URL(sample.url, p.url).searchParams.keys()].join(',') : ''; } catch (_) {}
+                            emptySearch = emptySearch || { tracks: [], provider: p.id, total: 0 };
+                            failures.push(`${p.name}：返回 ${rawItems.length} 条但认不出歌（字段 ${Object.keys(sample).slice(0, 10).join(',')}${params ? `；链接参数 ${params}` : ''}）`);
+                            continue;
+                        }
                         // 这家搜不到不代表别家也没有：记下空结果，接着问下一家
                         if (type === 'search' && (data?.code === 200 || Array.isArray(data))) { emptySearch = emptySearch || { tracks: [], provider: p.id, total: 0 }; failures.push(`${p.name}：没有结果`); continue; }
                         throw new Error(data?.message || data?.msg || '没有获取到歌曲，请检查链接、ID 或音乐服务');
@@ -106,7 +116,7 @@
                 return value;
             } catch (e) { if (e.name === 'AbortError') throw e; failures.push(`${p.name}：${e.message}`); }
         }
-        if (emptySearch) return emptySearch;
+        if (emptySearch) return { ...emptySearch, notes: failures.slice() };
         throw new Error(failures.join('；').slice(0, 450));
     }
     window.MusicProviders = { presets, all, get, endpoint, normalize, run, candidates, request };

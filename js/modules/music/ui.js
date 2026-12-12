@@ -132,6 +132,8 @@
             const result = await P.run('search', ui.query, db.musicSettings.source, { signal, page: ui.pageNumber });
             if (signal.aborted || token !== searchToken) return;
             const map = new Map(ui.results.map(t => [t.key, t])); L.remember(result.tracks).forEach(t => map.set(t.key, t)); ui.results = [...map.values()]; ui.more = result.tracks.length >= 30;
+            // 一首都没有时把每家的回话写出来，分得清是真没有还是接口坏了
+            if (!ui.results.length && Array.isArray(result.notes) && result.notes.length) ui.searchError = `都没搜到：${result.notes.join('；')}`.slice(0, 600);
         } catch (error) { if (!signal.aborted) { ui.searchError = error.message; if (more) ui.pageNumber--; } }
         finally { if (token === searchToken) { ui.searchLoading = false; if ($('#music-search-results')) $('#music-search-results').innerHTML = searchResults(); } }
     }
