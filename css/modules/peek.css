@@ -1846,5 +1846,6 @@ body.night-mode-active .peek-clear-order-option {
 .diary-page-body .diary-e { color: #e0507a; font-weight: 600; }
 .diary-page-body .diary-w { font-family: "Kaiti SC", "STKaiti", "KaiTi", cursive; font-size: 1.08em; color: #5b4a6e; }
 .diary-page-body .diary-m { font-family: "Kaiti SC", "STKaiti", "KaiTi", cursive; display: inline-block; transform: rotate(-2deg); letter-spacing: 1px; color: #6b4f4f; }
-.diary-page-body .diary-black { background: #2b2b2b; color: #2b2b2b; border-radius: 2px; padding: 0 2px; }
+.diary-page-body .diary-black { background: #2b2b2b; color: #2b2b2b; border-radius: 2px; padding: 0 2px; cursor: pointer; transition: background .2s, color .2s; -webkit-tap-highlight-color: transparent; }
+.diary-page-body .diary-black.revealed { background: rgba(43, 43, 43, .1); color: inherit; }
 .diary-page-body s { color: #a08f84; }

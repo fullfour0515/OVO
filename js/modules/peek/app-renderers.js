@@ -623,6 +623,17 @@ function peekDiaryMarkup(text) {
     return html.replace(/\\n|\n/g, '<br>');
 }
 
+// 涂黑的字点一下露出来，再点一下涂回去
+if (!window.__ovoDiaryBlackTap) {
+    window.__ovoDiaryBlackTap = true;
+    document.addEventListener('click', event => {
+        const black = event.target.closest?.('.diary-page-body .diary-black');
+        if (!black) return;
+        event.stopPropagation();
+        black.classList.toggle('revealed');
+    }, true);
+}
+
 function ensurePeekDiaryScreen() {
     let screen = document.getElementById('peek-diary-screen');
     if (screen) return screen;
