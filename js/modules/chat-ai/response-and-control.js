@@ -280,23 +280,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
             // 存入历史记录
             chat.history.push(thinkingMsg);
 
-            // 【新增】清理旧的思维链消息，仅保留最近 50 条
-            const maxThinkingMsgs = 50;
-            let thinkingCount = 0;
-            const idsToRemove = new Set();
-            // 从后往前遍历，保留最近的 50 个，其他的标记为待删除
-            for (let i = chat.history.length - 1; i >= 0; i--) {
-                if (chat.history[i].isThinking) {
-                    thinkingCount++;
-                    if (thinkingCount > maxThinkingMsgs) {
-                        idsToRemove.add(chat.history[i].id);
-                    }
-                }
-            }
-            if (idsToRemove.size > 0) {
-                chat.history = chat.history.filter(m => !idsToRemove.has(m.id));
-            }
-            
+            // 思维链全部留着（原来只留最近 50 条，更早的会被删掉，往上翻就没有小苹果了）
+
             // 添加到界面气泡（由于 regex 设置，会被隐藏，仅 Debug 模式可见）
             addMessageBubble(thinkingMsg, targetChatId, targetChatType);
             }

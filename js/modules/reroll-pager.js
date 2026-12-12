@@ -395,7 +395,7 @@
                 if (g.lock === 'y') { g = null; return; }
                 g.nodes.forEach(n => { n.style.willChange = 'transform'; });
             }
-            if (event.cancelable) event.preventDefault();
+            // 不拦默认行为：气泡上有 touch-action: pan-y，横着划浏览器本来就不滚。监听保持 passive，上下翻聊天记录才不用等脚本
             const now = performance.now();
             g.track.push({ x: t.clientX, at: now });
             while (g.track.length > 2 && now - g.track[0].at > 100) g.track.shift();
@@ -403,7 +403,7 @@
             g.dx = can ? dx : dx * 0.25;
             g.can = can;
             if (!g.frame) g.frame = requestAnimationFrame(() => { if (g) { g.frame = 0; setX(g.nodes, g.dx, 0); } });
-        }, { passive: false });
+        }, { passive: true });
 
         const end = () => {
             if (!g) return;
