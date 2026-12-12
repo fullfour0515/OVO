@@ -12,7 +12,7 @@ function generatePeekContentPrompt(char, appType, mainChatContext, format = getP
     };
     const appName = appNameMapping[appType] || appType;
 
-    let prompt = `你正在模拟一个名为 ${char.realName} 的角色的手机内部信息。`;
+    let prompt = `你正在模拟一个名为 ${char.realName} 的角色的手机内部信息。这部手机的主人是 ${char.realName}，里面每一条记录都是 ${char.realName} 本人留下的；「我」（${char.myName}）只是在偷看，不是手机主人。`;
     prompt += `该角色的核心人设是：${char.persona}。\n`;
 
     // 收集关联的 + 全局的世界书（去重）
@@ -179,11 +179,11 @@ function generatePeekContentPrompt(char, appType, mainChatContext, format = getP
                 <item>
                   <title>网页标题</title>
                   <url>example.com/path</url>
-                  <annotation>角色对于这条浏览记录的想法或批注</annotation>${browserDetailEnabled ? `\n                  <detail><![CDATA[帖子/网页正文详情，${wordMin}-${wordMax}字]]></detail>` : ''}
+                  <annotation>${char.realName}自己对这条浏览记录的想法或批注</annotation>${browserDetailEnabled ? `\n                  <detail><![CDATA[帖子/网页正文详情，${wordMin}-${wordMax}字]]></detail>` : ''}
                 </item>
               </history>
             </result>`)}
-            请生成3-5条浏览记录。记录本身要符合Ta的人设和我们的聊天上下文，'annotation'字段则要站在角色自己的视角，记录Ta对这条浏览记录的想法或批注。${browserDetailEnabled ? `每条记录必须包含'detail'字段，是该网页/帖子的正文详情内容，每条详情${wordMin}到${wordMax}字，可使用HTML标签排版${useJson ? '，写入 JSON 字符串。' : '，并用 <![CDATA[ ]]> 包裹。'}` : ''}`;
+            请生成3-5条浏览记录。这些是 ${char.realName} 自己用手机浏览器搜过、看过的网页，不是我（${char.myName}）的浏览记录，要符合Ta的人设和我们的聊天上下文。'annotation' 是 ${char.realName} 本人写的批注，用Ta的第一人称（批注里的「我」指 ${char.realName}），提到我的时候用Ta平时对我的称呼。${browserDetailEnabled ? `每条记录必须包含'detail'字段，是该网页/帖子的正文详情内容，每条详情${wordMin}到${wordMax}字，可使用HTML标签排版${useJson ? '，写入 JSON 字符串。' : '，并用 <![CDATA[ ]]> 包裹。'}` : ''}`;
             break;
         }
         case 'drafts':
@@ -529,7 +529,9 @@ async function generateAndRenderPeekContent(appType, options = {}) {
         const history = char.history || [];
         const contextMessages = filterHistoryForAI(char, useCustomContext ? history : history.slice(-10))
             .filter(m => appType !== 'wallet' || !m.peekWalletOrderCleared)
-            .map(m => m.content);
+            // 没带「[谁的消息：」标签的内容补上是谁说的，免得分不清哪句是我、哪句是他
+            .map(m => typeof m.content === 'string' && m.content.trim() && !m.content.trim().startsWith('[')
+                ? `${m.role === 'user' ? char.myName : char.realName}：${m.content}` : m.content);
         const mainChatContext = (useCustomContext
             ? contextMessages.filter(text => typeof text === 'string' && text.trim()).slice(-limit)
             : contextMessages).join('\n');
