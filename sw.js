@@ -66,8 +66,18 @@ async function fetchFresh(asset, nonce, signal) {
     const timer = setTimeout(cancel, 30000);
     try {
         // A fetch inside the worker bypasses its own cache-first fetch handler.
-        const response = await fetch(url.href, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
-        if (!response.ok) throw new Error(`下载失败：${asset}`);
+        // 几百个文件一起拉，GitHub Pages 偶尔给某一个回 5xx/429 或断一下，隔一会儿再试两次
+        let response;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                response = await fetch(url.href, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+                if (response.ok || attempt >= 2) break;
+            } catch (error) {
+                if (controller.signal.aborted || attempt >= 2) throw error;
+            }
+            await new Promise(resolve => setTimeout(resolve, 1200 * (attempt + 1)));
+        }
+        if (!response.ok) throw new Error(`下载失败：${asset}（${response.status}）`);
         // Keep the timeout/cancellation attached until the entire body has arrived.
         return new Response(await response.arrayBuffer(), {
             status: response.status, statusText: response.statusText, headers: response.headers
