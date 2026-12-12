@@ -6,7 +6,8 @@
     function squeeze(area) {
         area.querySelectorAll('.ovo-think-saved:not(.ovo-think-moved)').forEach(wrap => {
             const prev = wrap.previousElementSibling;
-            if (!prev || !prev.classList.contains('mcp-activity-wrapper')) return;
+            // 移出上下文的调用行是藏起来的，苹果留在自己那一行
+            if (!prev || !prev.classList.contains('mcp-activity-wrapper') || prev.classList.contains('mcp-context-trimmed')) return;
             const tag = wrap.querySelector('.ovo-think-tag');
             const line = prev.querySelector('.mcp-call-line');
             if (!tag || !line || prev.querySelector('.ovo-think-tag')) return;

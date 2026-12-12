@@ -1304,3 +1304,6 @@ body.night-mode-active .mcp-message-head .mcp-status-tag.failed { color: #e8a1a9
 .ovo-think-wrap.ovo-think-moved {
   display: none !important;
 }
+
+/* 编辑回复后移出上下文的工具调用行不显示（js/modules/chat-render/message-bubble.js） */
+#message-area .message-wrapper.mcp-activity-wrapper.mcp-context-trimmed { display: none !important; }
