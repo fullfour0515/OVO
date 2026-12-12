@@ -6,7 +6,7 @@ const ChatTokenStats = (() => {
     const auxiliary = { id:'token-auxiliary', history:[] };
     const labels = { systemRules: '系统规则', worldBook: '世界书', charPersona: '角色人设', userPersona: '用户人设', memoir: '共同回忆',
         tableMemory: '表格记忆', vectorMemory: '向量记忆', groupMemory: '群聊记忆', altMemory: '记忆互通', peek: '窥屏知晓', theme: '对话主题',
-        sticker: '表情包', humanRun: '活人运转', reminder: '提醒事项', shortTermMemory: '对话历史', cot: 'CoT 与预填', tools: '工具定义与结果', extra: '额外请求内容', framing: '协议开销（估算）' };
+        sticker: '表情包', humanRun: '活人运转', reminder: '提醒事项', shortTermMemory: '对话历史', cot: 'CoT 与预填', tools: '工具定义与结果', toolDefs: '工具定义（挂载）', toolCalls: '工具调用与返回', media: '附件（图片等）', extra: '额外请求内容', framing: '协议开销（估算）' };
     const findChat = (id, type) => (type === 'private' ? db.characters : db.groups)?.find(c => c.id === id);
     function hash(value) {
         const text = typeof value === 'string' ? value : JSON.stringify(value); let a = 2166136261, b = 5381;
@@ -81,11 +81,54 @@ const ChatTokenStats = (() => {
         for (const r of ranges) { if (r.start > at) result.push({ start: at, end: r.start, key: fallback, id: fallback }); result.push(r); at = r.end; }
         if (at < text.length) result.push({ start: at, end: text.length, key: fallback, id: fallback }); return result;
     }
+    // 附件估算：从 base64 头里读图片宽高（PNG / JPEG / GIF / WebP），读到一次就记住，不重复解码
+    const mediaCache = new Map();
+    function imageSize(b64) {
+        let bin; try { const clean = String(b64).replace(/[^A-Za-z0-9+/]/g, '').slice(0, 131072); bin = atob(clean.slice(0, clean.length - clean.length % 4)); } catch (_) { return null; }
+        const at = i => bin.charCodeAt(i) & 255, be16 = i => at(i) << 8 | at(i + 1), le16 = i => at(i) | at(i + 1) << 8, be32 = i => (be16(i) * 65536) + be16(i + 2);
+        if (bin.startsWith('\x89PNG')) return { w: be32(16), h: be32(20) };
+        if (bin.startsWith('GIF8')) return { w: le16(6), h: le16(8) };
+        if (bin.startsWith('RIFF') && bin.slice(8, 12) === 'WEBP') {
+            const kind = bin.slice(12, 16);
+            if (kind === 'VP8X') return { w: 1 + (at(24) | at(25) << 8 | at(26) << 16), h: 1 + (at(27) | at(28) << 8 | at(29) << 16) };
+            if (kind === 'VP8L') { const b = at(21) | at(22) << 8 | at(23) << 16 | at(24) << 24; return { w: 1 + (b & 0x3fff), h: 1 + ((b >>> 14) & 0x3fff) }; }
+            if (kind === 'VP8 ') return { w: le16(26) & 0x3fff, h: le16(28) & 0x3fff };
+        }
+        if (at(0) === 0xff && at(1) === 0xd8) {
+            let i = 2;
+            while (i + 9 < bin.length) {
+                if (at(i) !== 0xff) { i++; continue; }
+                const marker = at(i + 1);
+                if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: be16(i + 7), h: be16(i + 5) };
+                if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+                i += 2 + be16(i + 2);
+            }
+        }
+        return null;
+    }
+    function imageTokens(size) {
+        if (!size || !(size.w > 0) || !(size.h > 0)) return 1600;
+        let { w, h } = size; const edge = Math.max(w, h);
+        if (edge > 1568) { w *= 1568 / edge; h *= 1568 / edge; }
+        if (w * h > 1150000) { const k = Math.sqrt(1150000 / (w * h)); w *= k; h *= k; }
+        return Math.max(1, Math.ceil(w * h / 750));
+    }
+    function mediaEstimate(p) {
+        const url = p.image_url?.url || p.image_url || p.source?.url || '';
+        const data = p.source?.data || p.inline_data?.data || p.inlineData?.data || (typeof url === 'string' && url.startsWith('data:') ? url.slice(url.indexOf(',') + 1) : '');
+        const mime = p.source?.media_type || p.inline_data?.mime_type || p.inlineData?.mimeType || (typeof url === 'string' ? (url.match(/^data:([^;,]+)/) || [])[1] : '') || '';
+        const isImage = p.type === 'image' || p.type === 'image_url' || p.image_url || /^image\//i.test(mime);
+        if (!isImage) return 0;
+        if (!data) return 1600;
+        const key = `${data.length}:${data.slice(0, 120)}:${data.slice(-60)}`;
+        if (!mediaCache.has(key)) { mediaCache.set(key, imageTokens(imageSize(data))); if (mediaCache.size > 300) mediaCache.delete(mediaCache.keys().next().value); }
+        return mediaCache.get(key);
+    }
     function documents(body, candidates = [], meta = {}) {
-        const docs = []; let mediaCount = 0, messageCount = 0, index = 0, encodedMediaText = 0;
+        const docs = []; let mediaCount = 0, mediaTokens = 0, messageCount = 0, index = 0, encodedMediaText = 0;
         const add = (value, key, role, messageId = '') => {
             if (typeof value !== 'string' || !value) return; const text = cleanText(value);
-            if (meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'tools' ? 'tools' : 'extra';
+            if (meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'toolCalls' ? 'toolCalls' : 'extra';
             for (const m of text.matchAll(/data:(?:image|audio|video|application)\/[\w.+-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=\r\n]+/gi)) encodedMediaText += m[0].length;
             docs.push({ text, role, messageId, spans: spans(text, ['systemRules','extra','cot'].includes(key) ? candidates : [], key) });
         };
@@ -94,19 +137,19 @@ const ChatTokenStats = (() => {
             for (const p of content || []) {
                 if (typeof p === 'string') add(p, key, role, id);
                 else if (p.text != null) add(p.text, key, role, id);
-                else if (p.type === 'tool_result' || p.type === 'tool_use' || p.functionCall || p.functionResponse) add(JSON.stringify(p), 'tools', role, id);
-                else if (p.image_url || ['image','document','input_audio','audio','video'].includes(p.type) || p.inline_data || p.inlineData || p.fileData) mediaCount++;
+                else if (p.type === 'tool_result' || p.type === 'tool_use' || p.functionCall || p.functionResponse) add(JSON.stringify(p), 'toolCalls', role, id);
+                else if (p.image_url || ['image','document','input_audio','audio','video'].includes(p.type) || p.inline_data || p.inlineData || p.fileData) { mediaCount++; mediaTokens += mediaEstimate(p); }
             }
         };
         for (const m of body.messages || body.contents || []) {
-            const system = ['system','developer'].includes(m.role), key = system ? 'systemRules' : m.role === 'tool' ? 'tools' : meta.history && index >= meta.history.length ? 'extra' : 'shortTermMemory';
+            const system = ['system','developer'].includes(m.role), key = system ? 'systemRules' : m.role === 'tool' ? 'toolCalls' : meta.history && index >= meta.history.length ? 'extra' : 'shortTermMemory';
             if (!system) { messageCount++; index++; }
             parts(m.content ?? m.parts, key, m.role, m.__ovoMessageId || meta.history?.[index - 1]?.id || '');
-            if (m.tool_calls) add(JSON.stringify(m.tool_calls), 'tools', m.role); if (m.name) add(m.name, 'framing', m.role);
+            if (m.tool_calls) add(JSON.stringify(m.tool_calls), 'toolCalls', m.role); if (m.name) add(m.name, 'framing', m.role);
         }
         parts(body.system, 'systemRules', 'system'); parts(body.systemInstruction?.parts || body.system_instruction?.parts, 'systemRules', 'system');
-        if (body.tools) add(JSON.stringify(body.tools), 'tools', 'tools'); if (body.response_format) add(JSON.stringify(body.response_format), 'extra', 'format');
-        return { docs, mediaCount, messageCount, encodedMediaText };
+        if (body.tools) add(JSON.stringify(body.tools), 'toolDefs', 'tools'); if (body.response_format) add(JSON.stringify(body.response_format), 'extra', 'format');
+        return { docs, mediaCount, mediaTokens, messageCount, encodedMediaText };
     }
     function measure(docs, counts) {
         const map = new Map(); let total = 0;
@@ -124,6 +167,8 @@ const ChatTokenStats = (() => {
         const doc = documents(body, candidates, meta), model = body.model || settings.model || '', enc = encoding(model);
         const fingerprint = hash([ENGINE, model, settings.apiProtocol || settings.provider, doc.docs]), bpe = measured.get(fingerprint), stats = measure(doc.docs, bpe);
         const framing = enc && doc.messageCount ? 3 + (body.messages || []).length * 3 : 0;
+        // 图片不是文字，按 Claude 的算法估：长边超过 1568 或超过约 115 万像素先缩小，再按 宽×高÷750 算
+        if (doc.mediaTokens) { stats.total += doc.mediaTokens; stats.details.push({ key: 'media', name: labels.media, value: doc.mediaTokens, desc: `附件 ${doc.mediaCount} 个：图片按尺寸估算（宽×高÷750），读不出尺寸的按 1600 算；PDF、音频等没算进来。` }); }
         if (framing) { stats.total += framing; stats.details.push({ key: 'framing', name: labels.framing, value: framing, desc: '消息协议包装开销估算，服务端用量可能不同。' }); }
         return { ...stats, ...doc, fingerprint, model, encoding: enc, method: bpe ? `${enc} 文本分词；协议开销估算` : enc ? '字符估算；正在准备模型分词' : '字符估算；模型分词器未知',
             textExact: !!bpe, mediaUnknown: doc.mediaCount > 0, at: Date.now(), pending: meta.pending || [], systemTokens: stats.details.filter(d => d.key !== 'shortTermMemory').reduce((n,d) => n + d.value,0), historyTokens: stats.details.find(d => d.key === 'shortTermMemory')?.value || 0 };
@@ -217,7 +262,7 @@ const ChatTokenStats = (() => {
         const owner = findChat(chat.id,type) || chat, candidates = type === 'auxiliary' ? [] : sources(chat,type,meta.systemPrompt || ''), stats = analyze(body,settings,candidates,meta);
         const r = { id:`token-${Date.now()}-${++sequence}`,roundId:meta.roundId || `turn-${chat.history?.at(-1)?.id || Date.now()}`,at:Date.now(),model:stats.model,protocol:settings.apiProtocol || settings.provider || 'openai_chat',
             scope:meta.scope || 'chat',memberId:meta.memberId || '',estimatedInput:stats.total,method:stats.method,mediaUnknown:stats.mediaUnknown,messageCount:stats.messageCount,fingerprint:stats.fingerprint,
-            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
+            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),mediaCount:stats.mediaCount,status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
         owner._tokenRequests = [...(owner._tokenRequests || []).slice(-29),r]; sessions.set(r,{ owner,chat,type });
         if (typeof Worker !== 'undefined') refine(stats).then(() => { const next = analyze(body,settings,candidates,meta); r.estimatedInput = next.total; r.method = next.method; r.details = next.details.map(d => ({ key:d.key,name:d.name,value:d.value })); changed(owner.id,type); }).catch(() => {});
         changed(owner.id,type); return r;

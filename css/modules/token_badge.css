@@ -75,5 +75,16 @@
 .ovo-tk-card .write { background: #8e8e93; }
 .ovo-tk-card .miss { background: #d1d1d6; }
 .ovo-tk-bar span { border-radius: 3px; min-width: 2px; }
+/* 组成：从深到浅一档一档 */
+.ovo-tk-card .c0 { background: #1c1c1e; }
+.ovo-tk-card .c1 { background: #3a3a3c; }
+.ovo-tk-card .c2 { background: #545456; }
+.ovo-tk-card .c3 { background: #6e6e73; }
+.ovo-tk-card .c4 { background: #8e8e93; }
+.ovo-tk-card .c5 { background: #aeaeb2; }
+.ovo-tk-card .c6 { background: #c7c7cc; }
+.ovo-tk-card .c7 { background: #dcdce0; }
+.ovo-tk-card .c-none { background: transparent; border: 1px solid #d1d1d6; box-sizing: border-box; }
+.ovo-tk-mix .ovo-tk-line em { font-style: normal; }
 
 .ovo-tk-sep { height: 1px; margin: 12px 0; background: #e5e5ea; }

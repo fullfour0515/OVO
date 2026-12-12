@@ -66,7 +66,10 @@
                 firstOutputMs: record.firstOutputAt ? record.firstOutputAt - sentAt : null,
                 totalMs: Math.max(0, doneAt - sentAt),
                 ...(record.contextTurns ? { contextTurns: record.contextTurns } : {}),
-                ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {})
+                ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {}),
+                // 组成：最后一次请求里各部分（世界书、人设、工具、附件……）按字数估的占比
+                ...(Array.isArray(record.details) && record.details.length ? { breakdown: record.details.filter(d => d && d.value > 0).map(d => ({ key: d.key, name: d.name, value: d.value })) } : {}),
+                ...(record.mediaCount ? { mediaCount: record.mediaCount } : {})
             };
             decorate(target);
             return target.tokenStats;
@@ -149,6 +152,40 @@
         return `<div class="ovo-tk-section">${line('请求次数', `${s.rounds.length} 次`)}<div class="ovo-tk-note">调工具时每次都要带着整段对话再发一遍，上面的「输入」是这几次加起来的，按次计费</div>${rows}</div>`;
     }
 
+    // 组成：她最常看的几项固定列出来（没有也显示 0），其余按大小排在后面，太小的并成「其他」
+    const PINNED = [['worldBook', '世界书'], ['charPersona', '角色人设'], ['userPersona', '你的人设'], ['toolDefs', '工具定义（挂载）'], ['toolCalls', '工具调用与返回'], ['media', '附件（图片等）']];
+    function composition(s) {
+        const items = Array.isArray(s.breakdown) ? s.breakdown.filter(d => d && d.value > 0) : [];
+        if (!items.length) return '';
+        const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
+        const actual = lastRound ? lastRound.input : (s.estimated ? null : s.input);
+        const media = items.filter(d => d.key === 'media').reduce((n, d) => n + d.value, 0);
+        const text = items.filter(d => d.key !== 'media').reduce((n, d) => n + d.value, 0);
+        const scaled = actual != null && actual > media && text > 0;
+        const factor = scaled ? (actual - media) / text : 1;
+        const value = d => d.key === 'media' ? d.value : Math.round(d.value * factor);
+        const sum = key => items.filter(d => d.key === key).reduce((n, d) => n + value(d), 0);
+        const rows = PINNED.map(([key, name]) => ({ key, name, value: sum(key) }));
+        const old = sum('tools');
+        if (old) rows.splice(5, 0, { key: 'tools', name: '工具定义与结果', value: old });
+        const pinnedKeys = new Set([...PINNED.map(p => p[0]), 'tools']);
+        const rest = items.filter(d => !pinnedKeys.has(d.key)).map(d => ({ key: d.key, name: d.name || d.key, value: value(d) })).sort((a, b) => b.value - a.value);
+        const total = rows.concat(rest).reduce((n, d) => n + d.value, 0) || 1;
+        const small = rest.filter(d => d.value / total < 0.01);
+        const shown = rest.filter(d => d.value / total >= 0.01);
+        if (small.length) shown.push({ key: 'other', name: '其他', value: small.reduce((n, d) => n + d.value, 0) });
+        const all = rows.concat(shown);
+        let shade = 0;
+        const cls = all.map(d => d.value > 0 ? `c${Math.min(shade++, 7)}` : '');
+        const pct = v => v ? ` · ${Math.max(1, Math.round(v / total * 100))}%` : '';
+        const label = d => d.key === 'media' && s.mediaCount ? `${d.name} ${s.mediaCount} 个` : d.name;
+        const note = scaled ? '按字数比例摊到实际输入上，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按字数估的';
+        return `<div class="ovo-tk-section ovo-tk-mix">${line('组成', `≈${total.toLocaleString()}`, '', lastRound ? '最后一次请求' : '')}
+            ${bar(all.map((d, i) => ({ cls: cls[i], value: d.value })))}
+            ${all.map((d, i) => line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3))).join('')}
+            <div class="ovo-tk-note">${note}</div></div>`;
+    }
+
     function open(message) {
         const s = message.tokenStats;
         if (!s) return;
@@ -184,6 +221,7 @@
             ${bar([{ cls: 'hit', value: thinking }, { cls: 'miss', value: answer }])}
             ${line('思考', thinking.toLocaleString(), 'hit', s.thinkingEstimated ? '按字数估' : '')}
             ${line('回答', answer.toLocaleString(), 'miss')}</div>
+            ${composition(s)}
             ${rounds(s)}
             <div class="ovo-tk-sep"></div>
             ${line('首响应', seconds(s.firstByteMs))}${line('首输出', seconds(s.firstOutputMs))}${line('耗时', `${(s.totalMs / 1000).toFixed(1)}s`)}${line('速度', speed)}
