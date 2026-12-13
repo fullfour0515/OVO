@@ -180,6 +180,37 @@
     function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
     function rememberDone(ids) { localStorage.setItem(DONE_KEY, JSON.stringify([...ids].slice(-200))); }
 
+    function traceCards(item) {
+        const trace = Array.isArray(item.toolTrace) ? item.toolTrace : [];
+        return trace.filter(t => t && (t.name || t.toolName)).map((t, k) => {
+            const name = String(t.name || t.toolName);
+            const input = t.input !== undefined ? t.input : t.args;
+            const args = input && typeof input === 'object' ? JSON.stringify(input) : String(input || '');
+            const ok = !(t.isError || t.is_error);
+            const text = String(t.text || '');
+            const images = (Array.isArray(t.images) ? t.images : [])
+                .filter(img => img && typeof img.data === 'string' && img.data && img.data.length <= 2000000)
+                .map(img => ({ mimeType: img.mime || img.mimeType || 'image/png', data: img.data }));
+            const result = text.length > 1500 ? `${text.slice(0, 1500)}…（已截短）` : text;
+            const summary = clip(text || (images.length ? '[返回了图片]' : ''), 80) || (ok ? '调用完成' : '调用失败');
+            const id = `pro_${item.id}_${k}`;
+            return {
+                id: `mcp_${id}`,
+                role: 'assistant',
+                type: 'mcp_activity',
+                content: summary,
+                excludeFromContext: true,
+                timestamp: item.createdAt,
+                mcpActivity: {
+                    id, connectionId: '', connectionName: String(t.connectionName || t.server || ''),
+                    toolName: name, title: name, summary, status: ok ? 'success' : 'failed', detail: '',
+                    record: { ...(images.length ? { images } : {}), toolName: name, connectionName: String(t.connectionName || t.server || ''), args, ok, result },
+                    updatedAt: item.createdAt
+                }
+            };
+        });
+    }
+
     async function pullInbox() {
         if (pulling || !ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
         pulling = true;
@@ -193,6 +224,9 @@
                 const chat = db.characters.find(c => c.id === item.chatId);
                 if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
                 const before = new Set((chat.history || []).map(m => m.id));
+                // 他在主动消息里调过的工具，按 调用→返回(含图)→正文 的顺序先入库，
+                // 用跟在线时一样的工具卡片，之后几轮照常带进上下文，编辑回复时也照常能清掉。
+                traceCards(item).forEach(card => chat.history.push(card));
                 // 思考原文包回 <thinking>，交给 OVO 现成的思考块折叠显示，不进上下文
                 const raw = item.thinking ? `<thinking>${String(item.thinking).replace(/<\/?(thinking|think)>/gi, '')}</thinking>\n${item.text}` : item.text;
                 // VPS 发的时候已经推过一次了，拉回来入库不再弹本地通知
@@ -200,7 +234,7 @@
                 try {
                     await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, { proactiveServer: true, createdAt: item.createdAt });
                 } finally { window.__ovoProactivePulling--; }
-                (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; });
+                (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; m.proactiveItemId = item.id; });
                 if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
                 done.add(item.id);
                 rememberDone(done);

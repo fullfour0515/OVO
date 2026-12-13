@@ -463,6 +463,8 @@ function trimToolResultsOfTurn(chat, messageId) {
         const message = history[i];
         const card = message && message.type === 'mcp_activity' && message.mcpActivity;
         if (!card || card.contextTrimmed || !['success', 'failed'].includes(card.status)) continue;
+        // 主动消息拉回来的几轮之间没有珂珂的消息隔开，只清跟被编辑那条同一轮的
+        if ((message.proactiveItemId || '') !== (edited.proactiveItemId || '')) continue;
         changed.push({ message, card });
         message.mcpActivity = { ...card, contextTrimmed: true };
     }
