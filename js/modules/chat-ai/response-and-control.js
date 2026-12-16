@@ -335,6 +335,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         console.log('【AI原始返回内容】:', rawResponse);
         // 发图格式各家写法不一（图片/视频、照片、图片…），统一成前端认得的「发来的照片/视频：」，不然只会显示成一段字
         fullResponse = fullResponse.replace(/(\[[^\[\]\n]{1,40}?)发来的(?:图片\/视频|照片\/视频|图片|照片|相片|视频)[：:]/g, '$1发来的照片/视频：');
+        // 没写名字的 [图片：…] / [照片/视频：…] 也补成他的
+        if (targetChatType === 'private' && chat.realName) fullResponse = fullResponse.replace(/\[(?:图片|照片|相片)(?:\/视频)?[：:]/g, `[${chat.realName}发来的照片/视频：`);
         let cleanedResponse = fullResponse.replace(/^\[system:.*?\]\s*/, '').replace(/^\(时间:.*?\)\s*/, '');
         const trimmedResponse = cleanedResponse.trim();
         let messages;
