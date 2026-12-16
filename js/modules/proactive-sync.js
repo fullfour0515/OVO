@@ -211,6 +211,27 @@
         });
     }
 
+    // 主动消息也挂 token 小标签：服务器在这条里带上 usage（官方格式或 OpenAI 格式都认）才挂，没带就不挂
+    function stampTokens(item, added) {
+        try {
+            const u = item && item.usage;
+            if (!u || typeof u !== 'object' || !window.OvoTokenBadge?.stamp || !added.length) return;
+            const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
+            let usage;
+            if (num(u.input_tokens) != null || num(u.output_tokens) != null) {
+                const raw = num(u.input_tokens) || 0, cached = num(u.cache_read_input_tokens) || 0, write = num(u.cache_creation_input_tokens) || 0;
+                usage = { input: raw + cached + write, rawInput: raw, cached, cacheWrite: write, output: num(u.output_tokens) };
+            } else {
+                const cached = num(u.prompt_tokens_details?.cached_tokens) || 0;
+                usage = { input: num(u.prompt_tokens), cached, output: num(u.completion_tokens), thinking: num(u.completion_tokens_details?.reasoning_tokens) };
+            }
+            const at = Number(item.createdAt) || Date.now();
+            window.OvoTokenBadge.stamp({ usage, model: String(item.model || ''), at, doneAt: at }, added);
+        } catch (error) {
+            console.warn('[OvoProactive] token 标签没挂上', error.message);
+        }
+    }
+
     async function pullInbox() {
         if (pulling || !ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
         pulling = true;
@@ -234,7 +255,9 @@
                 try {
                     await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, { proactiveServer: true, createdAt: item.createdAt });
                 } finally { window.__ovoProactivePulling--; }
-                (chat.history || []).filter(m => !before.has(m.id)).forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; m.proactiveItemId = item.id; });
+                const added = (chat.history || []).filter(m => !before.has(m.id));
+                added.forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; m.proactiveItemId = item.id; });
+                stampTokens(item, added);
                 if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
                 done.add(item.id);
                 rememberDone(done);
