@@ -42,7 +42,7 @@ const ChatTokenStats = (() => {
             : p.text ? [{ type: 'text', text: p.text }] : []) : /^data:image\//i.test(m.content || '') ? [{ type: 'image_url', image_url: { url: m.content } }] : m.content || '' }));
     }
     function sources(chat, type, prompt) {
-        const result = [], add = (key, text, id = key, desc = '') => { if (typeof text === 'string' && text.trim()) result.push({ key, text: cleanText(text), id: String(id), desc }); };
+        const result = [], add = (key, text, id = key, desc = '') => { if (typeof text === 'string' && text.trim()) result.push({ key, text: cleanText(text).trim(), id: String(id), desc }); }; // 魔法屋拼条目时会去掉首尾空行空格，条目原文带着就对不上
         const linked = type === 'private' && chat.source === 'forum' ? db.characters?.find(c => c.id === chat.linkedCharId) : null;
         let world = typeof getActiveWorldBooksContents === 'function' ? getActiveWorldBooksContents(chat) : {};
         const node = chat.nodes?.find(n => n.id === chat.activeNodeId);
