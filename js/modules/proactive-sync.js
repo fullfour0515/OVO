@@ -11,6 +11,8 @@
     const defaults = { enabled: false, url: '', token: '', silenceMinutes: 120, closedEnabled: true, closedMinutes: 30, openEnabled: true, openMinutes: 60, dailyCap: 3, quietStart: '', quietEnd: '', prompt: DEFAULT_PROMPT, openPrompt: DEFAULT_OPEN_PROMPT, chatId: '' };
     let captured = null;
     let pulling = false;
+    let pullingSince = 0;   // 上一次拉取开始的时间；iOS 锁屏时请求会被冻住，冻住的那次不能一直占着位
+    let pullAgain = false;  // 拉取进行中又被叫了一次：这次拉完马上再拉一遍
     let heartbeatTimer = null;
 
     function settings() {
@@ -44,12 +46,15 @@
         try { url = new URL(s.url); } catch (_) { throw new Error('请填写主动消息服务地址'); }
         if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('服务地址必须是 https');
         if (!s.token) throw new Error('请填写 Token');
+        // 没有超时的话，锁屏前发出去的请求被冻住后可能要等一分多钟才失败，期间新的拉取都进不来
+        const abort = extra.keepalive ? null : new AbortController();
+        const timer = abort ? setTimeout(() => abort.abort(), 15000) : null;
         const response = await fetch(url.href.replace(/\/$/, '') + route, {
-            method, credentials: 'omit', cache: 'no-store', ...extra,
+            method, credentials: 'omit', cache: 'no-store', ...(abort ? { signal: abort.signal } : {}), ...extra,
             headers: { Authorization: 'Bearer ' + s.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
             body: body ? JSON.stringify(body) : undefined
         });
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json().catch(() => ({})).finally(() => clearTimeout(timer));
         if (!response.ok) {
             const known = { 401: 'Token 不对', 403: '服务器没允许这个网站来源（ALLOWED_ORIGINS）' };
             throw new Error(known[response.status] || data.error || `服务器返回 ${response.status}`);
@@ -233,8 +238,11 @@
     }
 
     async function pullInbox() {
-        if (pulling || !ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
+        if (!ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
+        if (pulling && Date.now() - pullingSince < 45000) { pullAgain = true; return 0; }
         pulling = true;
+        pullingSince = Date.now();
+        pullAgain = false;
         try {
             const { items = [] } = await request('/inbox');
             if (!items.length) return 0;
@@ -258,16 +266,32 @@
                 const added = (chat.history || []).filter(m => !before.has(m.id));
                 added.forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; m.proactiveItemId = item.id; });
                 stampTokens(item, added);
+                // 先画出来再存：手机刚解锁时存库可能慢，不让气泡等存库
+                if (typeof currentChatId !== 'undefined' && currentChatId === item.chatId && typeof renderMessages === 'function') renderMessages(false, true);
                 if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
                 done.add(item.id);
                 rememberDone(done);
                 taken.push(item.id);
                 shown++;
-                if (typeof currentChatId !== 'undefined' && currentChatId === item.chatId && typeof renderMessages === 'function') renderMessages(false, true);
             }
             await request('/ack', 'POST', { ids: taken });
             return shown;
-        } finally { pulling = false; }
+        } finally {
+            pulling = false;
+            if (pullAgain) { pullAgain = false; setTimeout(() => pullInbox().catch(error => console.warn('[OvoProactive] 拉取失败', error.message)), 300); }
+        }
+    }
+
+    // 刚解锁时网络常常还没接上，第一次拉取失败就隔几秒再试，最多三次
+    async function pullSoon(tries = 3) {
+        for (let i = 0; i < tries; i++) {
+            try { return await pullInbox(); }
+            catch (error) {
+                console.warn('[OvoProactive] 拉取失败', error.message);
+                if (i < tries - 1) await new Promise(resolve => setTimeout(resolve, 2500 * (i + 1)));
+            }
+        }
+        return 0;
     }
 
     // ---------- 在线心跳：开着的时候 VPS 不发 ----------
@@ -280,7 +304,7 @@
     function onVisible() {
         if (!ready()) return;
         heartbeat();
-        pullInbox().catch(error => console.warn('[OvoProactive] 拉取失败', error.message));
+        pullSoon();
         clearInterval(heartbeatTimer);
         heartbeatTimer = setInterval(() => { if (document.visibilityState === 'visible') heartbeat(); }, 60000);
     }
@@ -290,6 +314,13 @@
         else { clearInterval(heartbeatTimer); heartbeat(true); }
     });
     window.addEventListener('pagehide', () => heartbeat(true));
+    // iOS 从后台回来有时只发 pageshow / focus，不发 visibilitychange
+    window.addEventListener('pageshow', event => { if (event.persisted) onVisible(); });
+    window.addEventListener('focus', () => { if (document.visibilityState === 'visible') pullSoon(); });
+    // 推送到了而页面正开着（比如在后台但没被冻住）：后台脚本叫一声，马上拉
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', event => {
+        if (event.data && event.data.type === 'ovo-proactive-pull') pullSoon();
+    });
     // 等聊天数据载入再拉
     let waited = 0;
     const boot = setInterval(() => {
