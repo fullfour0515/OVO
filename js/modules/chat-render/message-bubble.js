@@ -629,7 +629,8 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
     const privateGiftMatch = content.match(privateGiftRegex);
     const groupGiftMatch = content.match(groupGiftRegex);
     const imageRecogMatch = content.match(imageRecogRegex);
-    const textMatch = content.match(textRegex);
+    // 整条就是一个 [X的消息：…] 时取到最后一个 ]，文字里带 [笑] 之类的也不会被截断
+    const textMatch = content.match(/^\[(?:[^\[\]\n]+?)的消息[：:]([\s\S]+)\]$/) || content.match(textRegex);
     const locationMatch = content.match(locationRegex);
     
     if (callRecordMatch) {

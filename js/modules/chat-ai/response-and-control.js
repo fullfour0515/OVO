@@ -342,7 +342,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         } else if (trimmedResponse.startsWith('<uwuxjc>') && trimmedResponse.endsWith('</uwuxjc>')) {
             messages = [{ type: 'html', content: trimmedResponse }];
         } else {
-            messages = getMixedContent(fullResponse).filter(item => item.content.trim() !== '');
+            const plainMode = targetChatType === 'private' && chat.plainTextReplies && typeof getPlainModeContent === 'function';
+            messages = (plainMode ? getPlainModeContent(fullResponse) : getMixedContent(fullResponse)).filter(item => item.content.trim() !== '');
         }
 
         let firstMessageProcessed = false;

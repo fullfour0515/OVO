@@ -257,7 +257,10 @@ function getOnlineOutputFormats(character, worldBooksBefore, worldBooksAfter) {
     if (_imgEnabled && window.OvoImagePromptKit) {
         photoVideoFormat += '\n' + window.OvoImagePromptKit.instruction(character);
     }
-    let outputFormats = `
+    // 「普通消息不用套格式」开着时：普通文字直接写，空行分气泡（前端按空行切）
+    let outputFormats = character.plainTextReplies ? `
+a) 普通消息: 直接写，不加任何括号或格式。空一行就是下一个气泡，连着写的几行在同一个气泡里。
+b) 双语模式下的普通消息（非双语模式请忽略此条）: 直接写 {外语原文}「中文翻译」` : `
 a) 普通消息: [${character.realName}的消息：{消息内容}]
 b) 双语模式下的普通消息（非双语模式请忽略此条）: [${character.realName}的消息：{外语原文}「中文翻译」]
 c) 送我的礼物: [${character.realName}送来的礼物：{礼物描述}]

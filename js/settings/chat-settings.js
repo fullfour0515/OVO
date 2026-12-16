@@ -2268,6 +2268,20 @@ function loadSettingsToSidebar() {
             }
             if (inp) inp.value = e.callSpeechLanguage || '';
         })();
+        (function () {
+            let box = document.getElementById('setting-plain-text-replies');
+            if (!box) {
+                const anchor = document.getElementById('setting-call-speech-language')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
+                if (anchor) {
+                    const row = document.createElement('div');
+                    row.className = 'kkt-item';
+                    row.innerHTML = '<div class="kkt-item-label">普通消息不用套格式<div style="font-size:12px;opacity:.6;margin-top:2px;">他直接写字，空一行就是下一个气泡；语音、表情包、引用、撤回照旧带格式</div></div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-plain-text-replies"><span class="kkt-slider"></span></label></div>';
+                    anchor.after(row);
+                    box = row.querySelector('input');
+                }
+            }
+            if (box) box.checked = !!e.plainTextReplies;
+        })();
         document.getElementById('setting-real-camera-enabled').checked = e.realCameraEnabled || false;
         document.getElementById('setting-vc-novelai-enabled').checked = e.vcNovelAiEnabled || false;
         const vcGptDrawEl = document.getElementById('setting-vc-gpt-draw-enabled');
@@ -2836,6 +2850,7 @@ async function saveSettingsFromSidebar() {
 
         e.videoCallEnabled = document.getElementById('setting-video-call-enabled').checked;
         { const callLangEl = document.getElementById('setting-call-speech-language'); if (callLangEl) e.callSpeechLanguage = callLangEl.value.trim(); }
+        { const plainEl = document.getElementById('setting-plain-text-replies'); if (plainEl) e.plainTextReplies = plainEl.checked; }
         e.realCameraEnabled = document.getElementById('setting-real-camera-enabled').checked;
         e.vcNovelAiEnabled = document.getElementById('setting-vc-novelai-enabled').checked;
         const vcGptDrawSave = document.getElementById('setting-vc-gpt-draw-enabled');

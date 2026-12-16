@@ -886,6 +886,60 @@ function getMixedContent(responseData) {
     return results;
 }
 
+// 「普通消息不用套格式」模式：没套格式的文字按空行分气泡，连着的几行留在同一个气泡；
+// 语音、表情包、引用、撤回、转账、通话之类带格式的照旧单独解析。
+// [笑] 这种没冒号的小括号不算格式，留在文字里。
+function isPlainModeSpecialBracket(block) {
+    const inner = block.slice(1, -1);
+    if (/^[^\[\]\n]{1,60}?[：:]/.test(inner)) return true;
+    return /^[^\[\]\n]{0,40}(撤回了|发起了|通话|接收了|退回了|领取了|拒收了|拒绝了|更新状态|戳了戳|拍了拍|小剧场分享)/.test(inner);
+}
+
+function getPlainModeContent(responseData) {
+    const results = [];
+    let buffer = '';
+    const flush = () => {
+        buffer.split(/\n[ \t\u3000]*\n/).map(part => part.trim()).filter(Boolean)
+            .forEach(part => results.push({ type: 'text', content: `[unknown的消息：${part}]` }));
+        buffer = '';
+    };
+    let i = 0;
+    while (i < responseData.length) {
+        const ch = responseData[i];
+        if (ch === '[') {
+            const end = findClosingSquareBracket(responseData, i);
+            if (end !== -1) {
+                const block = responseData.substring(i, end + 1);
+                if (isPlainModeSpecialBracket(block)) {
+                    flush();
+                    results.push(...getMixedContent(block));
+                    i = end + 1;
+                    continue;
+                }
+            }
+        } else if (ch === '<' && /^<[a-zA-Z]/.test(responseData.substr(i, 2))) {
+            // 只认成对闭合的 HTML/互动页面块，别的 < 当普通文字
+            const rest = responseData.substring(i);
+            const tag = rest.match(/^<([a-zA-Z0-9]+)/)[1];
+            const close = rest.lastIndexOf(`</${tag}>`);
+            if (close !== -1) {
+                const blockEnd = close + tag.length + 3;
+                const parsed = getMixedContent(rest.substring(0, blockEnd));
+                if (parsed.length && parsed[0].type === 'html') {
+                    flush();
+                    results.push(...parsed);
+                    i += blockEnd;
+                    continue;
+                }
+            }
+        }
+        buffer += ch;
+        i++;
+    }
+    flush();
+    return results;
+}
+
 // 过滤聊天记录用于 AI 上下文 (包含状态栏剔除和双语格式化)
 function isChatStatusUpdate(content) {
     return typeof content === 'string' && /^\[[^\[\]\r\n]+更新状态为[：:][^\[\]]*\]$/.test(content.trim());

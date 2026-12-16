@@ -101,6 +101,18 @@ function getChatRequestHistory(chat, chatType = 'private') {
 
     // 使用工具函数进行过滤（包含深度克隆、屏蔽过滤、双语修正、状态栏剔除）
     historySlice = filterHistoryForAI(chat, historySlice);
+    // 「普通消息不用套格式」：他发的普通文字在上下文里去掉 [X的消息：] 外壳，相邻几条会以空行连起来，
+    // 跟他现在该怎么写一致，不再从记录里学着套格式。语音、表情包等照旧带格式。
+    if (chatType === 'private' && chat.plainTextReplies) {
+        const wrap = /^\[[^\[\]\n]+?的消息[：:]([\s\S]*)\]$/;
+        historySlice = historySlice.map(m => {
+            if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || m.quote) return m;
+            const match = m.content.trim().match(wrap);
+            if (!match) return m;
+            const parts = Array.isArray(m.parts) && m.parts.length === 1 && m.parts[0].type === 'text' ? [{ type: 'text', text: match[1] }] : m.parts;
+            return { ...m, content: match[1], parts };
+        });
+    }
     // MCP 状态卡本身不进上下文；完成的调用换成一条简短的调用记录带进去，
     // 这样之后几轮他还知道自己真的调过什么工具、拿到了什么。
     // 返回了图片的调用（查岗截图、摄像头画面），之后几轮也把图片真正带上让他看得见；
