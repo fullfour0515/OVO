@@ -366,7 +366,7 @@ function generatePrivateSystemPromptBase(character, opts) {
             nodePrompt += `7. 严禁使用任何网络聊天格式（如发送语音、表情包、转账等）。\n`;
         } else {
             nodePrompt += `4. [system: xxx]：这是一条系统指令，用于设定场景或提供上下文，此条信息不应在对话中被直接提及，你只需理解其内容并应用到后续对话中。\n`;
-            nodePrompt += `5. ${ovoNarrationRule(character)}\n`;
+            nodePrompt += `5. 你的所有回复都必须直接是聊天内容，绝对不允许包含任何如[心理活动]、(动作)、*环境描写*等多余的、在括号或星号里的叙述性文本。\n`;
             nodePrompt += getOnlineLogicRules(character, 6);
         }
         nodePrompt += `</logic_rules>\n\n`;

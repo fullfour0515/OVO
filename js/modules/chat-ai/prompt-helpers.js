@@ -118,14 +118,6 @@ function getAvailablePrivateStickers(character) {
     return db.myStickers.filter(s => groups.includes(s.group));
 }
 
-// 「不准写旁白」那条：开了「允许细节描写」时换成只禁括号星号、不禁把细节说出来
-function ovoNarrationRule(character) {
-    if (character && character.allowDetailNarration) {
-        return '你的回复都是聊天消息，不要用括号或星号写旁白、心理活动或环境描写。但聊天内容本身可以细：你想做的动作、力道、触感、声音、画面，直接在消息里用你自己的口吻说出来，不用为了像短信而省略。';
-    }
-    return '你的所有回复都必须直接是聊天内容，绝对不允许包含任何如[心理活动]、(动作)、*环境描写*等多余的、在括号或星号里的叙述性文本。';
-}
-
 function getOnlineLogicRules(character, startIndex = 4) {
     let rules = `${startIndex}. 我的消息中可能会出现特殊格式，请根据其内容和你的角色设定进行回应：
 - [${character.myName}发送的表情包：xxx]：我给你发送了一个名为xxx的网络聊天表情包/贴图。若后面附有画面描述，描述的是同一张表情包。请结合名字、画面和上下文理解我的情绪或意图并自然回应；这不是真实的物理照片，也不需要你真的发送图片。
@@ -200,7 +192,7 @@ b) [${character.realName}拒绝了${character.myName}的代付请求]\n`;
     nextIndex++;
     rules += `${nextIndex}. ✨重要✨ 你可以选择单独一条消息引用，当你想要对于单独某句话做出回应/反驳/吐槽/补充时，**必须**使用引用格式，格式为：[${character.realName}引用“{某条消息内容}”并回复：{回复内容}]。这能让对话逻辑更清晰。\n`;
     nextIndex++;
-    rules += `${nextIndex}. ${typeof ovoNarrationRule === 'function' ? ovoNarrationRule(character) : '你的所有回复都必须直接是聊天内容，绝对不允许包含任何如[心理活动]、(动作)、*环境描写*等多余的、在括号或星号里的叙述性文本。'}\n`;
+    rules += `${nextIndex}. 你的所有回复都必须直接是聊天内容，绝对不允许包含任何如[心理活动]、(动作)、*环境描写*等多余的、在括号或星号里的叙述性文本。\n`;
     nextIndex++;
 
     const availableStickers = getAvailablePrivateStickers(character);

@@ -2268,20 +2268,6 @@ function loadSettingsToSidebar() {
             }
             if (inp) inp.value = e.callSpeechLanguage || '';
         })();
-        (function () {
-            let box = document.getElementById('setting-allow-detail-narration');
-            if (!box) {
-                const anchor = document.getElementById('setting-call-speech-language')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
-                if (anchor) {
-                    const row = document.createElement('div');
-                    row.className = 'kkt-item';
-                    row.innerHTML = '<div class="kkt-item-label">允许他把动作和细节说出来<div style="font-size:12px;opacity:.6;margin-top:2px;">关着时内置规则不准写任何叙述性文字</div></div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-allow-detail-narration"><span class="kkt-slider"></span></label></div>';
-                    anchor.after(row);
-                    box = row.querySelector('input');
-                }
-            }
-            if (box) box.checked = !!e.allowDetailNarration;
-        })();
         document.getElementById('setting-real-camera-enabled').checked = e.realCameraEnabled || false;
         document.getElementById('setting-vc-novelai-enabled').checked = e.vcNovelAiEnabled || false;
         const vcGptDrawEl = document.getElementById('setting-vc-gpt-draw-enabled');
@@ -2850,7 +2836,6 @@ async function saveSettingsFromSidebar() {
 
         e.videoCallEnabled = document.getElementById('setting-video-call-enabled').checked;
         { const callLangEl = document.getElementById('setting-call-speech-language'); if (callLangEl) e.callSpeechLanguage = callLangEl.value.trim(); }
-        { const narrEl = document.getElementById('setting-allow-detail-narration'); if (narrEl) e.allowDetailNarration = narrEl.checked; }
         e.realCameraEnabled = document.getElementById('setting-real-camera-enabled').checked;
         e.vcNovelAiEnabled = document.getElementById('setting-vc-novelai-enabled').checked;
         const vcGptDrawSave = document.getElementById('setting-vc-gpt-draw-enabled');
