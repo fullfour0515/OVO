@@ -333,6 +333,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         // ... 后续代码保持不变 ...
         if (protectedPages) fullResponse = protectedPages.restore(fullResponse);
         console.log('【AI原始返回内容】:', rawResponse);
+        // 发图格式各家写法不一（图片/视频、照片、图片…），统一成前端认得的「发来的照片/视频：」，不然只会显示成一段字
+        fullResponse = fullResponse.replace(/(\[[^\[\]\n]{1,40}?)发来的(?:图片\/视频|照片\/视频|图片|照片|相片|视频)[：:]/g, '$1发来的照片/视频：');
         let cleanedResponse = fullResponse.replace(/^\[system:.*?\]\s*/, '').replace(/^\(时间:.*?\)\s*/, '');
         const trimmedResponse = cleanedResponse.trim();
         let messages;
