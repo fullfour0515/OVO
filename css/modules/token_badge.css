@@ -1,8 +1,13 @@
 /* 回复旁的 token 小标签和点开的明细卡 */
+/* 标签本身宽度为 0，字挂在它右边：不占这一行的宽度，最长的气泡也不会被它挤窄 */
 .ovo-token-tag {
+    position: relative;
     align-self: flex-end;
     flex-shrink: 0;
-    margin: 0 6px 2px;
+    width: 0;
+    height: 1.4em;
+    overflow: visible;
+    margin: 0 0 2px;
     padding: 0;
     border: 0;
     background: none;
@@ -12,6 +17,13 @@
     white-space: nowrap;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+}
+
+.ovo-token-tag > span {
+    position: absolute;
+    left: 6px;
+    bottom: 0;
+    white-space: nowrap;
 }
 
 .ovo-tk-mask {

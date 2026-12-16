@@ -119,7 +119,10 @@
         const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
         const shown = lastRound && lastRound.input != null ? (lastRound.input || 0) + (lastRound.output || 0) : (s.input || 0) + (s.output || 0);
         // 外面的小标签写短一点（81.6 tks = 81.6k tokens），长气泡旁边不会被挤
-        tag.textContent = `${s.estimated ? '≈' : ''}${kilo(shown)} tks`;
+        const text = document.createElement('span');
+        text.textContent = `${s.estimated ? '≈' : ''}${kilo(shown)} tks`;
+        tag.appendChild(text);
+        tag.setAttribute('aria-label', text.textContent);
         tag.addEventListener('click', event => { event.stopPropagation(); open(message); });
         row.appendChild(tag);
     }
