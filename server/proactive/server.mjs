@@ -304,10 +304,60 @@ export async function generate(api, prompt, fetchImpl = fetch, options = {}) {
 // ---------- 推送 ----------
 
 // 推送用：一个气泡一条，最多 6 条，多出来的并进最后一条
+// 一个气泡一条推送。带格式的按格式认（[X的消息：…]、语音、表情包…），没套格式的普通文字按空行分
+// （OVO 私聊开了「普通消息不用套格式」时他就这么写，网页那边也是这么分气泡的）
+function closingBracket(text, start) {
+    let depth = 0;
+    for (let i = start; i < text.length; i++) {
+        if (text[i] === '[') depth++;
+        else if (text[i] === ']' && --depth === 0) return i;
+    }
+    return -1;
+}
+
+function isFormatBlock(block) {
+    const inner = block.slice(1, -1);
+    if (/^[^\[\]\n]{1,60}?[：:]/.test(inner)) return true;
+    return /^[^\[\]\n]{0,40}(撤回了|发起了|通话|接收了|退回了|领取了|拒收了|拒绝了|更新状态|戳了戳|拍了拍|小剧场分享|已接收礼物|接收|退回|退还|同意了)/.test(inner);
+}
+
+function bubbleOfBlock(block) {
+    let m = block.match(/^\[[^\[\]\n]*?的消息[：:]([\s\S]*)\]$/);
+    if (m) return m[1];
+    m = block.match(/^\[[^\[\]\n]*?引用[\s\S]*?并回复[：:]([\s\S]*)\]$/);
+    if (m) return m[1];
+    m = block.match(/^\[[^\[\]\n]*?的(表情包|语音|照片\/视频)[：:]/);
+    if (m) return `[${m[1]}]`;
+    m = block.match(/^\[[^\[\]\n]*?发来的照片\/视频[：:]/);
+    if (m) return '[照片/视频]';
+    return ''; // 状态、收礼、撤回之类不显示的不推
+}
+
 export function bubblesOf(text, max = 6) {
-    const said = [...String(text).matchAll(/\[[^\[\]]*?的消息[：:]([\s\S]+?)\]/g)].map(match => match[1].replace(/\s+/g, ' ').trim()).filter(Boolean);
-    if (!said.length) return [previewOf(text)];
-    const list = said.length > max ? [...said.slice(0, max - 1), said.slice(max - 1).join(' ')] : said;
+    const source = String(text);
+    const said = [];
+    let buffer = '';
+    const flush = () => {
+        buffer.replace(/<[^>]+>/g, '').split(/\n[ \t\u3000]*\n/).forEach(part => { if (part.trim()) said.push(part); });
+        buffer = '';
+    };
+    for (let i = 0; i < source.length;) {
+        if (source[i] === '[') {
+            const end = closingBracket(source, i);
+            if (end !== -1 && isFormatBlock(source.slice(i, end + 1))) {
+                flush();
+                const bubble = bubbleOfBlock(source.slice(i, end + 1));
+                if (bubble.trim()) said.push(bubble);
+                i = end + 1;
+                continue;
+            }
+        }
+        buffer += source[i++];
+    }
+    flush();
+    const lines = said.map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!lines.length) return [previewOf(text)];
+    const list = lines.length > max ? [...lines.slice(0, max - 1), lines.slice(max - 1).join(' ')] : lines;
     return list.map(line => line.length > 120 ? line.slice(0, 119) + '…' : line);
 }
 

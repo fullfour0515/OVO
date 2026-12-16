@@ -344,6 +344,8 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
         } else {
             const plainMode = targetChatType === 'private' && chat.plainTextReplies && typeof getPlainModeContent === 'function';
             messages = (plainMode ? getPlainModeContent(fullResponse) : getMixedContent(fullResponse)).filter(item => item.content.trim() !== '');
+            // 没套格式的文字记成「他的消息」，不留 unknown：通话、查手机读聊天记录时才分得清是谁说的
+            if (plainMode && chat.realName) messages.forEach(item => { if (item.type === 'text') item.content = item.content.replace(/^\[unknown的消息[：:]/, `[${chat.realName}的消息：`); });
         }
 
         let firstMessageProcessed = false;

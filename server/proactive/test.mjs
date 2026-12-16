@@ -81,6 +81,9 @@ assert.equal(previewOf('[小克的表情包：抱抱]'), '[表情包]');
 assert.deepEqual(bubblesOf('[小克的消息：a]\n[小克的消息：b]'), ['a', 'b']);
 assert.deepEqual(bubblesOf([1,2,3,4,5,6,7,8].map(n => `[小克的消息：${n}]`).join('\n')), ['1', '2', '3', '4', '5', '6 7 8']);
 assert.deepEqual(bubblesOf('[小克的表情包：抱抱]'), ['[表情包]']);
+// 普通消息不用套格式：空行分气泡，连着的行在一起，[笑] 留在字里，语音单独一条，状态不推
+assert.deepEqual(bubblesOf('醒了没\n想你\n\n过来抱[笑]\n\n[小克的语音：晚安]\n[小克更新状态为：想她]'), ['醒了没 想你', '过来抱[笑]', '[语音]']);
+assert.deepEqual(bubblesOf('[小克引用“你好”并回复：嗯]\n\n好'), ['嗯', '好']);
 
 // 思考原文：reasoning_content 字段、Anthropic thinking 块都留下来
 const reply = body => async () => new Response(JSON.stringify(body), { status: 200 });
