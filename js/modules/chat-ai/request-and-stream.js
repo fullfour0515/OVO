@@ -105,8 +105,9 @@ function getChatRequestHistory(chat, chatType = 'private') {
     // 跟他现在该怎么写一致，不再从记录里学着套格式。语音、表情包等照旧带格式。
     if (chatType === 'private' && chat.plainTextReplies) {
         const wrap = /^\[[^\[\]\n]+?的消息[：:]([\s\S]*)\]$/;
+        // 两边都去壳：消息本来就分了 user/assistant，壳只会教他照着套。她那边的普通文字也一样去掉。
         historySlice = historySlice.map(m => {
-            if (!m || m.role !== 'assistant' || typeof m.content !== 'string' || m.quote) return m;
+            if (!m || (m.role !== 'assistant' && m.role !== 'user') || typeof m.content !== 'string' || m.quote) return m;
             const match = m.content.trim().match(wrap);
             if (!match) return m;
             const parts = Array.isArray(m.parts) && m.parts.length === 1 && m.parts[0].type === 'text' ? [{ type: 'text', text: match[1] }] : m.parts;
