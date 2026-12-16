@@ -2148,6 +2148,29 @@
     }
   }
 
+  // 本机数据库要等 main.js 在 DOMContentLoaded 里才建好，这个模块的 init 比它先跑，
+  // 以前一看库还没建好就直接返回，连接和工具全是空的，只有打开 MCP 页再读一次才回来（重进后 tools 6→0）。
+  // 现在先等库建好再读；聊天发请求前也会等这里读完。
+  let markReady;
+  const readyPromise = new Promise(resolve => { markReady = resolve; });
+  function whenReady(timeoutMs) {
+    return Promise.race([readyPromise, new Promise(resolve => setTimeout(resolve, timeoutMs || 8000))]);
+  }
+
+  async function waitForDb(limitMs) {
+    const started = Date.now();
+    while (!(window.dexieDB && dexieDB.mcpConnections)) {
+      if (Date.now() - started > (limitMs || 30000)) return false;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return true;
+  }
+
+  async function loadDataGuarded() {
+    if (typeof window.ovoDbGuard === 'function') return window.ovoDbGuard(() => loadData(), '读 MCP 连接', 10000);
+    return loadData();
+  }
+
   async function init() {
     if (state.initialized || state.initializing) return;
     state.initializing = true;
@@ -2165,21 +2188,33 @@
     };
     if (!els.content) {
       state.initializing = false;
+      markReady();
       return;
     }
     try {
       bindEvents();
-      await loadData();
+      await waitForDb();
+      await loadDataGuarded().catch(error => console.warn('[MCP] 启动时读连接失败:', error));
       state.initialized = true;
       render();
     } finally {
       state.initializing = false;
+      markReady();
+    }
+    // 重进后把上次掉线的连接顺手重新握手；在线的不动，下一次调用时会自己握手
+    if (state.settings.autoReconnect && state.connections.some(item => item.enabled && item.status === 'error')) {
+      lastReconnectAt = Date.now();
+      reconnectEligibleConnections({ onlyBroken: true })
+        .then(() => loadDataGuarded())
+        .then(() => render())
+        .catch(error => console.warn('[MCP] 启动时重新握手失败:', error));
     }
   }
 
   window.openMcpScreen = openMcpScreen;
   window.mcpManager = {
     init,
+    whenReady,
     open: openMcpScreen,
     renderMessageCard,
     callTool: invokeTool,

@@ -1177,6 +1177,10 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         traceStage('请求拼好了，准备发出');
         startReplyWatchdog();
         if (!isBackground && !isSummary && window.McpChatOrchestrator && window.mcpManager) {
+            if (typeof window.mcpManager.whenReady === 'function') {
+                traceStage('等 MCP 工具读出来');
+                await window.mcpManager.whenReady(8000);
+            }
             const latestMcpUserMessage = [...(chat.history || [])].reverse().find(message => message && message.role === 'user' && !message.excludeFromContext);
             const mcpCatalog = window.McpChatOrchestrator.createCatalog(chat, latestMcpUserMessage);
             if (mcpCatalog.length) {
