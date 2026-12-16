@@ -315,12 +315,13 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         systemPrompt += `每次回复都必须包含恰好一条画面生图指令，放在回复最前面。\n\n`;
     }
 
+    const _callLangTag = (chat.callSpeechLanguage || '').trim() ? `（${chat.callSpeechLanguage.trim()}）` : '';
     systemPrompt += `【输出格式】\n`;
     systemPrompt += `请严格按照以下格式输出（可以发送多条）：\n`;
     if (_vcImageEnabled) {
         systemPrompt += `[${chat.realName}的画面生图：{{english, danbooru, tags}}]（每次必须恰好输出一条）\n`;
     }
-    systemPrompt += `${callType === 'video' ? `[${chat.realName}的画面/环境音：描述画面动作或环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容]` : `[${chat.realName}的环境音：描述环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容]`}\n`;
+    systemPrompt += `${callType === 'video' ? `[${chat.realName}的画面/环境音：描述画面动作或环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]` : `[${chat.realName}的环境音：描述环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]`}\n`;
 
     // 2. 构建消息历史
     // 将 callContext 转换为 API 格式

@@ -2254,6 +2254,20 @@ function loadSettingsToSidebar() {
         if (shoppingCategoriesEl) shoppingCategoriesEl.value = e.characterShoppingAllowedCategories || '';
 
         document.getElementById('setting-video-call-enabled').checked = e.videoCallEnabled || false;
+        (function () {
+            let inp = document.getElementById('setting-call-speech-language');
+            if (!inp) {
+                const anchor = document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
+                if (anchor) {
+                    const row = document.createElement('div');
+                    row.className = 'kkt-item';
+                    row.innerHTML = '<div class="kkt-item-label">通话里说话用的语言</div><div class="kkt-item-control"><input id="setting-call-speech-language" type="text" maxlength="40" placeholder="留空=不指定" style="width:112px;text-align:right;border:none;background:transparent;color:inherit;font:inherit;"></div>';
+                    anchor.after(row);
+                    inp = row.querySelector('input');
+                }
+            }
+            if (inp) inp.value = e.callSpeechLanguage || '';
+        })();
         document.getElementById('setting-real-camera-enabled').checked = e.realCameraEnabled || false;
         document.getElementById('setting-vc-novelai-enabled').checked = e.vcNovelAiEnabled || false;
         const vcGptDrawEl = document.getElementById('setting-vc-gpt-draw-enabled');
@@ -2821,6 +2835,7 @@ async function saveSettingsFromSidebar() {
         if (shoppingCategoriesEl) e.characterShoppingAllowedCategories = shoppingCategoriesEl.value.trim();
 
         e.videoCallEnabled = document.getElementById('setting-video-call-enabled').checked;
+        { const callLangEl = document.getElementById('setting-call-speech-language'); if (callLangEl) e.callSpeechLanguage = callLangEl.value.trim(); }
         e.realCameraEnabled = document.getElementById('setting-real-camera-enabled').checked;
         e.vcNovelAiEnabled = document.getElementById('setting-vc-novelai-enabled').checked;
         const vcGptDrawSave = document.getElementById('setting-vc-gpt-draw-enabled');
