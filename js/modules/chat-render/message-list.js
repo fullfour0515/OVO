@@ -316,16 +316,23 @@ function ovoLazyPaintOldBubbles() {
     if (!messageArea || !(window.CSS && CSS.supports && CSS.supports('content-visibility', 'auto'))) return;
     const wrappers = Array.from(messageArea.children).filter(el => el.classList.contains('message-wrapper'));
     const keepLive = 30;
+    // 先统一改、再统一量、最后统一写：以前每个气泡「量一下→写一下」交替做，每量一次浏览器都要把整页重新排一遍，
+    // 气泡越多越慢（两百来轮以后往上翻就卡），这是之前加「矮条不跳」时带进来的
+    const todo = [];
     wrappers.forEach((el, i) => {
+        const lazy = el.classList.contains('ovo-lazy-paint');
         // 小苹果思维链标签这类矮条不跳：它们本来就不费排版，跳了以后 iOS 会把伸出框外的部分裁掉，往上翻就看不见了
-        const tiny = el.classList.contains('ovo-think-wrap') || (!el.classList.contains('ovo-lazy-paint') && el.getBoundingClientRect().height < 40);
-        if (tiny || i >= wrappers.length - keepLive) {
-            if (el.classList.contains('ovo-lazy-paint')) { el.classList.remove('ovo-lazy-paint'); el.style.containIntrinsicSize = ''; }
+        if (el.classList.contains('ovo-think-wrap') || i >= wrappers.length - keepLive) {
+            if (lazy) { el.classList.remove('ovo-lazy-paint'); el.style.containIntrinsicSize = ''; }
             return;
         }
-        if (el.classList.contains('ovo-lazy-paint')) return;
-        const height = el.getBoundingClientRect().height;
-        if (!height) return;
+        if (!lazy) todo.push(el);
+    });
+    if (!todo.length) return;
+    const heights = todo.map(el => el.getBoundingClientRect().height);
+    todo.forEach((el, k) => {
+        const height = heights[k];
+        if (!height || height < 40) return;
         el.style.containIntrinsicSize = `auto ${Math.ceil(height)}px`;
         el.classList.add('ovo-lazy-paint');
     });
