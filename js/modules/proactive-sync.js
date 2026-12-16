@@ -13,7 +13,7 @@
     let pulling = false;
     let pullingSince = 0;   // 上一次拉取开始的时间；iOS 锁屏时请求会被冻住，冻住的那次不能一直占着位
     let pullAgain = false;  // 拉取进行中又被叫了一次：这次拉完马上再拉一遍
-    let heartbeatTimer = null;
+    let heartbeatTimer = null, pollTimer = null;
 
     function settings() {
         try { return { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') }; } catch (_) { return { ...defaults }; }
@@ -180,6 +180,17 @@
         return request('/sync', 'POST', { settings: serverSettings(), snapshot: { ...snapshot, lastMessageAt: Math.min(Date.now(), at || Date.now()) } });
     }
 
+    // 通话里说话也算有动静：把快照的「最后一条」挪到现在，免得通话中途被当成冷场发主动消息。
+    // 一分钟最多报一次。
+    let lastTouch = 0;
+    function touch(chatId) {
+        if (!ready() || !captured || (chatId && captured.chatId !== chatId)) return;
+        if (Date.now() - lastTouch < 60000) return;
+        lastTouch = Date.now();
+        captured.lastUserAt = Date.now();
+        sync().catch(error => console.warn('[OvoProactive] 同步失败', error.message));
+    }
+
     // ---------- 收件箱 ----------
 
     function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
@@ -307,11 +318,14 @@
         pullSoon();
         clearInterval(heartbeatTimer);
         heartbeatTimer = setInterval(() => { if (document.visibilityState === 'visible') heartbeat(); }, 60000);
+        // 开着的时候自己隔一会儿看一眼收件箱，不全指望推送叫醒页面（iOS 上常叫不醒）
+        clearInterval(pollTimer);
+        pollTimer = setInterval(() => { if (document.visibilityState === 'visible') pullInbox().catch(() => {}); }, 20000);
     }
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') onVisible();
-        else { clearInterval(heartbeatTimer); heartbeat(true); }
+        else { clearInterval(heartbeatTimer); clearInterval(pollTimer); heartbeat(true); }
     });
     window.addEventListener('pagehide', () => heartbeat(true));
     // iOS 从后台回来有时只发 pageshow / focus，不发 visibilitychange
@@ -459,5 +473,5 @@
         return sync().then(() => { if (next.enabled) onVisible(); return true; });
     }
 
-    window.OvoProactive = { capture, captureRequest, afterReply, sync, pullInbox, settings, patch };
+    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, pullInbox, settings, patch };
 })();

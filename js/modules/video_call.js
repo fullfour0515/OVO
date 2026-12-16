@@ -842,6 +842,7 @@ const VideoCallModule = {
         this.state.hasEnteredCallScene = false;
         this.state.seconds = 0;
         this.state.currentCallContext = [];
+        this.state.replyVersions = null; this.state.regenFrom = null;
         this.state.startTime = Date.now();
         this.state.isAiSpeaking = false;
         this.state.isGenerating = false;
@@ -1378,7 +1379,7 @@ const VideoCallModule = {
         return null;
     },
 
-    addMessage: function(who, type, content) {
+    addMessage: function(who, type, content, opts = {}) {
         const container = document.getElementById('vc-chat-container');
         const msgDiv = document.createElement('div');
         msgDiv.className = `vc-msg-row ${who}`;
@@ -1442,7 +1443,7 @@ const VideoCallModule = {
                     });
                     
                     // === 自动播放 TTS（排队播放，播完一句再播下一句）===
-                    if (this.state.isCallActive) {
+                    if (this.state.isCallActive && !opts.silent) {
                         setTimeout(() => {
                             this.handleTTSClick(content, true).catch(err => {
                                 console.error('[VideoCall] 自动播放 TTS 失败:', err);
@@ -1579,15 +1580,22 @@ const VideoCallModule = {
             return;
         }
 
+        // 旧回复留作一个版本，新回复出来后可以 ‹ › 翻回去
+        const old = this.state.currentCallContext.slice(startIndexToDelete);
+        const v = this.state.replyVersions;
+        if (!v || v.at !== startIndexToDelete) this.state.replyVersions = { at: startIndexToDelete, list: [old], current: 0 };
+        else v.list[v.current] = old;
+        this.state.regenFrom = startIndexToDelete;
+        this.removeVersionPager();
+
         // 2. 删除数据
         this.state.currentCallContext.splice(startIndexToDelete);
 
         // 3. 删除 DOM
         const container = document.getElementById('vc-chat-container');
-        const msgs = container.querySelectorAll('.vc-msg-row');
-        for (let i = startIndexToDelete; i < msgs.length; i++) {
-            if (msgs[i]) msgs[i].remove();
-        }
+        container.querySelectorAll('.vc-msg-row').forEach(row => {
+            if (Number(row.dataset.index) >= startIndexToDelete) row.remove();
+        });
 
         // 4. 重新触发生成
         this.triggerAiReply();
@@ -1613,6 +1621,12 @@ const VideoCallModule = {
                 this.state.lastCapturedFrame = frame;
             }
         }
+
+        // 不是「重回」触发的就是新一轮，上一轮的版本不再能翻
+        window.OvoProactive?.touch?.(this.state.currentChat?.id);
+        const regenFrom = this.state.regenFrom;
+        this.state.regenFrom = null;
+        if (regenFrom == null) { this.state.replyVersions = null; this.removeVersionPager(); }
 
         this.state.isGenerating = true;
         this.state.isAiSpeaking = true; // 同时也标记为 speaking 以防其他操作干扰
@@ -1667,12 +1681,58 @@ const VideoCallModule = {
                 this.state.replyAbortController = null;
                 // 清除已使用的摄像头截图
                 this.state.lastCapturedFrame = null;
+                const v = this.state.replyVersions;
+                if (regenFrom != null && v && v.at === regenFrom && this.state.isCallActive) {
+                    const fresh = this.state.currentCallContext.slice(regenFrom);
+                    if (fresh.length) { v.list.push(fresh); v.current = v.list.length - 1; this.renderVersionPager(); }
+                    else this.showReplyVersion(v.current); // 重回失败：把原来那版放回来
+                }
             }
         }
     },
 
+    removeVersionPager: function() {
+        const old = document.getElementById('vc-version-pager');
+        if (old) old.remove();
+    },
+
+    renderVersionPager: function() {
+        this.removeVersionPager();
+        const v = this.state.replyVersions;
+        const container = document.getElementById('vc-chat-container');
+        if (!v || v.list.length < 2 || !container) return;
+        const pager = document.createElement('div');
+        pager.id = 'vc-version-pager';
+        pager.className = 'vc-version-pager';
+        pager.innerHTML = `<button type="button" data-step="-1" ${v.current === 0 ? 'disabled' : ''}>‹</button><span>${v.current + 1}/${v.list.length}</span><button type="button" data-step="1" ${v.current === v.list.length - 1 ? 'disabled' : ''}>›</button>`;
+        pager.addEventListener('click', e => {
+            const btn = e.target.closest('button[data-step]');
+            if (!btn || btn.disabled) return;
+            e.stopPropagation();
+            this.showReplyVersion(v.current + Number(btn.dataset.step));
+        });
+        container.appendChild(pager);
+    },
+
+    // 翻到某一版回复：换掉屏幕上和上下文里的这一轮，不自动念（想听点一下）
+    showReplyVersion: function(i) {
+        const v = this.state.replyVersions;
+        if (!v || this.state.isGenerating || i < 0 || i >= v.list.length) return;
+        if (typeof MinimaxTTSService !== 'undefined' && MinimaxTTSService.stop) MinimaxTTSService.stop(); // 别让旧那版还在念
+        v.current = i;
+        const container = document.getElementById('vc-chat-container');
+        if (container) container.querySelectorAll('.vc-msg-row').forEach(row => { if (Number(row.dataset.index) >= v.at) row.remove(); });
+        this.state.currentCallContext.splice(v.at);
+        v.list[i].forEach(m => this.addMessage(m.role, m.type, m.content, { silent: true }));
+        this.renderVersionPager();
+    },
+
     sendUserAction: async function(text) {
         if (!text) return;
+        this.state.replyVersions = null;
+        this.removeVersionPager();
+        // 通话也算在聊：告诉主动消息服务别把这段时间当成没动静
+        window.OvoProactive?.touch?.(this.state.currentChat?.id);
 
         // 真实摄像头：发送时截取一帧
         if (this.state.realCameraActive) {
@@ -1791,6 +1851,7 @@ const VideoCallModule = {
                     summary: ""
                 };
                 this.state.currentCallContext = [];
+        this.state.replyVersions = null; this.state.regenFrom = null;
                 if (!chat.callHistory) chat.callHistory = [];
                 chat.callHistory.push(callRecord);
                 this._writeCallIntoChat(chat, { context: callRecord.context, seconds: callRecord.duration, callType: callRecord.type, startTime: callRecord.startTime });

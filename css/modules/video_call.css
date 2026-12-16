@@ -1299,3 +1299,8 @@
     align-items: center;
     text-align: center;
 }
+
+/* 通话里「重回」后的版本翻页 ‹ 1/2 › */
+.vc-version-pager { align-self: flex-start; display: flex; align-items: center; gap: 10px; margin: -4px 0 4px; font-size: 13px; color: var(--vc-ai-voice, rgba(255,255,255,0.8)); opacity: 0.75; }
+.vc-version-pager button { background: none; border: none; color: inherit; font-size: 20px; line-height: 1; padding: 2px 6px; cursor: pointer; }
+.vc-version-pager button:disabled { opacity: 0.3; cursor: default; }
