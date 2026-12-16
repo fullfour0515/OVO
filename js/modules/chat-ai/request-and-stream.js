@@ -701,11 +701,14 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         else if (typeof saveCurrentChat === 'function' && currentChatId === chatId && currentChatType === chatType) saved = await saveCurrentChat();
         if (saved === false) throw Object.assign(new Error('回复已显示，但尚未保存到本机。请先导出备份，再重试保存。'), { name: 'StorageWriteError' });
     };
-    const finalizeReply = async (fullResponse) => {
-        if (requestAbortController && requestAbortController.signal.aborted) {
+    // 点了停止时已经写出来的那一半：带工具的回合在这里记，普通流式回合记在 replyTask.rawPartial
+    const toolLivePartial = { used: false, text: '', reasoning: '' };
+    const finalizeReply = async (fullResponse, finalizeOptions = {}) => {
+        const keepStopped = !!finalizeOptions.keepStopped;
+        if (!keepStopped && requestAbortController && requestAbortController.signal.aborted) {
             throw requestAbortController.signal.reason || new DOMException('The operation was aborted.', 'AbortError');
         }
-        if (replyTask && window.ReplyResilience && !window.ReplyResilience.canFinalize(replyTask)) {
+        if (!keepStopped && replyTask && window.ReplyResilience && !window.ReplyResilience.canFinalize(replyTask)) {
             const cancelledError = new Error('本次回复已停止，忽略延迟到达的响应');
             cancelledError.name = 'AbortError';
             throw cancelledError;
@@ -723,8 +726,8 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 throw cancelledError;
             }
         }
-        if ((requestAbortController && requestAbortController.signal.aborted)
-            || (replyTask && window.ReplyResilience && !window.ReplyResilience.canFinalize(replyTask))) {
+        if (!keepStopped && ((requestAbortController && requestAbortController.signal.aborted)
+            || (replyTask && window.ReplyResilience && !window.ReplyResilience.canFinalize(replyTask)))) {
             const cancelledError = new Error('本次回复已停止，忽略延迟到达的响应');
             cancelledError.name = 'AbortError';
             throw cancelledError;
@@ -1342,6 +1345,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                                 signal,
                                 onProgress: () => touchReplyProgress(OVO_TOOL_ROUND_IDLE_TIMEOUT_MS),
                                 onThinking: delta => {
+                                    if (delta) { toolLivePartial.used = true; toolLivePartial.reasoning += delta; }
                                     if (!mcpThinkToken || !delta) return;
                                     if (!roundThought && mcpLiveHasThinking) mcpThinkLive.pushNative(mcpThinkToken, '\n\n');
                                     roundThought = true; mcpLiveHasThinking = true;
@@ -1349,6 +1353,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                                 },
                                 onText: delta => {
                                     roundText += delta;
+                                    toolLivePartial.used = true; toolLivePartial.text = roundText;
                                     if (mcpThinkToken && !mcpLiveHasThinking) mcpThinkLive.pushTagged(mcpThinkToken, roundText);
                                 }
                             });
@@ -1604,6 +1609,25 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         return true;
 
     } catch (error) {
+        // 点了停止：已经写出来的正文留下来，当成这一版回复，不再整条丢掉
+        if (error && error.name === 'AbortError' && !isBackground && !isSummary && !replyOptions.memberTask) {
+            const partialText = toolLivePartial.used ? toolLivePartial.text : String(replyTask && replyTask.rawPartial || '');
+            const partialReasoning = toolLivePartial.used ? toolLivePartial.reasoning : String(replyTask && replyTask.reasoningPartial || '');
+            const visible = partialText.replace(/<(thinking|think)>[\s\S]*?(?:<\/\1>|$)/gi, '').trim();
+            if (visible) {
+                try {
+                    const kept = partialReasoning.trim() && !/<(thinking|think)>/i.test(partialText)
+                        ? `<thinking>${partialReasoning}</thinking>\n${partialText}`
+                        : partialText;
+                    traceStage('停下了，把写到一半的留下');
+                    await finalizeReply(kept, { keepStopped: true });
+                    if (typeof showToast === 'function') showToast('已停下，写到一半的这条留着');
+                    return true;
+                } catch (keepError) {
+                    console.warn('[Reply] 停下后保留半截回复失败:', keepError);
+                }
+            }
+        }
         if (replyOptions.memberTask) replyOptions.onError?.(error);
         if (replyTask && window.ReplyResilience) {
             try {
