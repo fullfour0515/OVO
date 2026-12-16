@@ -79,7 +79,7 @@
         return (keys, limit) => { let n = 0; return (keys || []).map(find).filter(Boolean).filter(tr => { if (n >= limit || seen.has(tr.key)) return false; seen.add(tr.key); n++; return true; }); };
     }
     // 喜欢的歌每次随机抽，不再总是最近点的那十几首（她不常点喜欢，老是那几首）。
-    // 这段只挂在这一轮最后、不进缓存前缀，每轮换一批不影响缓存。
+    // 缓存模式下这段挂在这一轮最后、不进缓存前缀，每轮换一批不影响缓存；不开缓存时它在系统提示词里，本来每轮就重算。
     const shuffledLiked = d => {
         const list = [...(d.liked || [])];
         for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
