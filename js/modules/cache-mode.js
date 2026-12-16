@@ -324,6 +324,45 @@
         return [{ ...part, cache_control: marker }];
     }
 
+    // 「系统提示词放系统位置」关着时，人设、世界书是第一条消息开头那一大段（以 [System Instruction] 开头），
+    // body.system 是空的，系统那个断点就没打上，只剩聊天末尾一个。改了中间一条回复，前面整段跟着重写。
+    // 这里给开头那一大段单独打一个断点：改后面的内容时，至少这一大段还能从缓存读。
+    function markLeadingSystemBlock(body, messages, historyMark, marker) {
+        const hasSystem = typeof body.system === 'string' ? !!body.system.trim() : Array.isArray(body.system) && body.system.length > 0;
+        if (hasSystem) return;
+        const first = messages[0];
+        if (!first || first.role !== 'user') return;
+        if (typeof first.content === 'string') {
+            if (!first.content.startsWith('[System Instruction]')) return;
+            first.content = [{ type: 'text', text: first.content }];
+        }
+        if (!Array.isArray(first.content)) return;
+        let end = -1;
+        for (let i = 0; i < first.content.length; i++) {
+            const part = first.content[i];
+            if (part && part.type === 'text' && typeof part.text === 'string' && part.text.startsWith('[System Instruction]')) end = i;
+            else break;
+        }
+        if (end < 0) return;
+        // 整条第一条消息就是聊天记录末尾那个位置时，后面那个断点已经盖住了，不重复打
+        if (historyMark && historyMark.message === 0 && Math.min(historyMark.part, first.content.length - 1) === end) return;
+        if (first.content[end].cache_control) return;
+        first.content[end] = { ...first.content[end], cache_control: marker };
+    }
+
+    // 工具回合后面几轮要在末尾再打一个断点；ovo-oauth 那边自己还会在系统和工具上各打一个，总数不能超过 4，
+    // 所以这几轮把开头那一大段的断点让出来（聊天末尾的断点已经把那一段包含在内了）
+    function dropLeadingSystemMark(body) {
+        const first = body && Array.isArray(body.messages) ? body.messages[0] : null;
+        if (!first || !Array.isArray(first.content)) return body;
+        first.content = first.content.map(part => {
+            if (!part || !part.cache_control || part.type !== 'text' || typeof part.text !== 'string' || !part.text.startsWith('[System Instruction]')) return part;
+            const { cache_control: _dropped, ...rest } = part;
+            return rest;
+        });
+        return body;
+    }
+
     function applyAnthropicBreakpoints(body, historyMark) {
         if (!enabled() || !body || typeof body !== 'object') return body;
         if (JSON.stringify(body).includes('"cache_control"')) return body;
@@ -335,6 +374,7 @@
             if (last && last.type === 'text') last.cache_control = marker;
         }
         const messages = Array.isArray(body.messages) ? body.messages : [];
+        markLeadingSystemBlock(body, messages, historyMark, marker);
         const target = historyMark && messages[historyMark.message];
         if (!target) return body;
         if (typeof target.content === 'string') {
@@ -506,5 +546,5 @@
         return report;
     }
 
-    window.OvoCacheMode = { enabled, longTtl, cacheMarker, markTail, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, turnsFromStart, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, applyOpenAiBreakpoints, recordRequest };
+    window.OvoCacheMode = { enabled, longTtl, cacheMarker, markTail, timeTag, suffixFor, stampEnvironment, contextStartIndex, startMessageId, menuItems, dividerFor, turnsFromStart, markHistory, isHistory, historyIndexOf, historyBreakpoints, applyAnthropicBreakpoints, dropLeadingSystemMark, applyOpenAiBreakpoints, recordRequest };
 })();

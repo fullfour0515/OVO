@@ -1240,6 +1240,7 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                         });
                         const definitions = (lastToolDefinitions || []).map(tool => tool.function).filter(Boolean)
                             .map(fn => ({ name: fn.name, description: fn.description || '', input_schema: fn.parameters || { type: 'object', properties: {} } }));
+                        if (extra.length && window.OvoCacheMode?.dropLeadingSystemMark) window.OvoCacheMode.dropLeadingSystemMark(prepared.body);
                         const tailed = extra.length && window.OvoCacheMode?.markTail ? window.OvoCacheMode.markTail(extra) : extra;
                         const breakpointsBefore = (JSON.stringify(prepared.body).match(/"cache_control"/g) || []).length;
                         toolRequestBody = { ...prepared.body, messages: [...prepared.body.messages, ...(breakpointsBefore < 4 ? tailed : extra)], stream: false };
