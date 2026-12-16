@@ -68,7 +68,7 @@
                 ...(record.contextTurns ? { contextTurns: record.contextTurns } : {}),
                 ...(Array.isArray(record.rounds) && record.rounds.length > 1 ? { rounds: record.rounds } : {}),
                 // 组成：最后一次请求里各部分（世界书、人设、工具、附件……）按字数估的占比
-                ...(Array.isArray(record.details) && record.details.length ? { breakdown: record.details.filter(d => d && d.value > 0).map(d => ({ key: d.key, name: d.name, value: d.value })) } : {}),
+                ...(Array.isArray(record.details) && record.details.length ? { breakdown: record.details.filter(d => d && (d.value > 0 || d.key === 'worldBookMissing')).map(d => ({ key: d.key, name: d.name, value: d.value, ...(Array.isArray(d.entries) ? { entries: d.entries.slice(0, 30) } : {}) })) } : {}),
                 ...(record.mediaCount ? { mediaCount: record.mediaCount } : {}),
                 ...(Array.isArray(record.mediaSources) && record.mediaSources.length ? { mediaSources: record.mediaSources } : {})
             };
@@ -165,7 +165,7 @@
     // 组成：她最常看的几项固定列出来（没有也显示 0），其余按大小排在后面，太小的并成「其他」
     const PINNED = [['worldBook', '世界书'], ['charPersona', '角色人设'], ['userPersona', '你的人设'], ['toolDefs', '工具定义（挂载）'], ['toolCalls', '工具调用与返回'], ['media', '附件（图片等）']];
     function composition(s) {
-        const items = Array.isArray(s.breakdown) ? s.breakdown.filter(d => d && d.value > 0) : [];
+        const items = Array.isArray(s.breakdown) ? s.breakdown.filter(d => d && d.value > 0 && d.key !== 'worldBookMissing') : [];
         if (!items.length) return '';
         const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
         const actual = lastRound ? lastRound.input : (s.estimated ? null : s.input);
@@ -198,9 +198,19 @@
             : '';
         return `<div class="ovo-tk-section ovo-tk-mix">${line('组成', `≈${total.toLocaleString()}`, '', lastRound ? '最后一次请求' : '')}
             ${bar(all.map((d, i) => ({ cls: cls[i], value: d.value })))}
-            ${all.map((d, i) => line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3))).join('')}
+            ${all.map((d, i) => { const row = line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3)); return d.key === 'worldBook' ? row.replace('<div class="ovo-tk-line">', '<div class="ovo-tk-line ovo-tk-tap" data-tk-detail="worldBook">') + `<div class="ovo-tk-entries" hidden>${worldBookEntries(s, esc)}</div>` : row; }).join('')}
             ${sources}
             <div class="ovo-tk-note">${note}</div></div>`;
+    }
+
+    // 点「世界书」展开：这次认出来的条目各占多少，和开着但没在发出去的内容里原样认出来的条目
+    function worldBookEntries(s, esc) {
+        const hit = s.breakdown.find(d => d.key === 'worldBook')?.entries;
+        const miss = s.breakdown.find(d => d.key === 'worldBookMissing')?.entries;
+        if (!hit && !miss) return '<div class="ovo-tk-note">这条回复是更新前记的，没存条目明细。下一条回复起，点这里能看到每个条目。</div>';
+        const rows = (hit || []).map(e => `<div class="ovo-tk-entry"><span>${esc(e.name)}</span><b>${Number(e.tokens || 0).toLocaleString()}</b></div>`).join('');
+        const lost = (miss || []).map(e => `<div class="ovo-tk-entry miss"><span>${esc(e.name)}</span><b>${Number(e.chars || 0).toLocaleString()} 字</b></div>`).join('');
+        return `${rows || '<div class="ovo-tk-note">这次没有认出世界书条目</div>'}${lost ? `<div class="ovo-tk-note">开着但没原样认出来（字数算到了别的行）：</div>${lost}` : ''}<div class="ovo-tk-note">条目数字是按字数估的原始值</div>`;
     }
 
     function open(message) {
@@ -246,6 +256,8 @@
         </div>`;
         mask.addEventListener('click', event => {
             if (event.target === mask) { mask.remove(); return; }
+            const tap = event.target.closest && event.target.closest('[data-tk-detail]');
+            if (tap) { const box = tap.nextElementSibling; if (box && box.classList.contains('ovo-tk-entries')) { box.hidden = !box.hidden; tap.classList.toggle('open', !box.hidden); } return; }
             const row = event.target.closest && event.target.closest('.ovo-tk-media-row[data-msg-id]');
             if (!row) return;
             const id = row.dataset.msgId;

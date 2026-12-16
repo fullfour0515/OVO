@@ -105,3 +105,13 @@
 .ovo-tk-media-row { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; font-size: 12px; cursor: pointer; }
 .ovo-tk-media-row + .ovo-tk-media-row { border-top: .5px solid rgba(127,127,127,.18); }
 .ovo-tk-media-row em { color: #8e8e93; font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ovo-tk-tap { cursor: pointer; -webkit-tap-highlight-color: rgba(0,0,0,.06); }
+.ovo-tk-tap span::after { content: ' ›'; color: #8e8e93; }
+.ovo-tk-tap.open span::after { content: ' ⌄'; }
+.ovo-tk-entries { margin: 2px 0 6px 18px; font-size: 12px; }
+.ovo-tk-entries[hidden] { display: none; }
+.ovo-tk-entry { display: flex; gap: 8px; padding: 2px 0; color: #555; }
+.ovo-tk-entry span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ovo-tk-entry b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.ovo-tk-entry.miss { color: #c0392b; }

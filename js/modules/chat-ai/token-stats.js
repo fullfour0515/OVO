@@ -310,14 +310,30 @@ const ChatTokenStats = (() => {
         });
         return list.slice(-12);
     }
+    // 每条回复的计数卡只存各项大小；世界书那项另外存认出来的条目和开着却没认出来的条目，卡上点「世界书」能看到
+    function slimDetails(stats,candidates = []) {
+        return stats.details.map(d => {
+            const item = { key:d.key,name:d.name,value:d.value };
+            if (d.key !== 'worldBook') return item;
+            const byId = new Map();
+            (d.sources || []).forEach(x => { const e = byId.get(x.id) || { name:String(x.desc || x.id).split(' · ')[0],tokens:0 }; e.tokens += x.tokens || 0; byId.set(x.id,e); });
+            item.entries = [...byId.values()].sort((a,b) => b.tokens - a.tokens).slice(0,30);
+            return item;
+        }).concat(missingWorldBook(stats,candidates));
+    }
+    function missingWorldBook(stats,candidates) {
+        const hit = new Set((stats.details.find(d => d.key === 'worldBook')?.sources || []).map(x => x.id));
+        const miss = candidates.filter(c => c.key === 'worldBook' && !hit.has(c.id)).map(c => ({ name:String(c.desc || c.id).split(' · ')[0],chars:c.text.length })).slice(0,30);
+        return miss.length ? [{ key:'worldBookMissing',name:'未认出的世界书',value:0,entries:miss }] : [];
+    }
     function record(chat,type,body,settings,meta = {}) {
         if (meta.history) meta = { ...meta,historyTexts:historyTexts(chat,type,meta.history,settings,meta.memberId) };
         const owner = findChat(chat.id,type) || chat, candidates = type === 'auxiliary' ? [] : sources(chat,type,meta.systemPrompt || ''), stats = analyze(body,settings,candidates,meta);
         const r = { id:`token-${Date.now()}-${++sequence}`,roundId:meta.roundId || `turn-${chat.history?.at(-1)?.id || Date.now()}`,at:Date.now(),model:stats.model,protocol:settings.apiProtocol || settings.provider || 'openai_chat',
             scope:meta.scope || 'chat',memberId:meta.memberId || '',estimatedInput:stats.total,method:stats.method,mediaUnknown:stats.mediaUnknown,messageCount:stats.messageCount,fingerprint:stats.fingerprint,
-            details:stats.details.map(d => ({ key:d.key,name:d.name,value:d.value })),mediaCount:stats.mediaCount,...(stats.mediaCount ? { mediaSources:mediaSources(meta.history) } : {}),status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
+            details:slimDetails(stats,candidates),mediaCount:stats.mediaCount,...(stats.mediaCount ? { mediaSources:mediaSources(meta.history) } : {}),status:'sending',usage:null,contextTurns:contextTurns(meta.history) };
         owner._tokenRequests = [...(owner._tokenRequests || []).slice(-29),r]; sessions.set(r,{ owner,chat,type });
-        if (typeof Worker !== 'undefined') refine(stats).then(() => { const next = analyze(body,settings,candidates,meta); r.estimatedInput = next.total; r.method = next.method; r.details = next.details.map(d => ({ key:d.key,name:d.name,value:d.value })); changed(owner.id,type); }).catch(() => {});
+        if (typeof Worker !== 'undefined') refine(stats).then(() => { const next = analyze(body,settings,candidates,meta); r.estimatedInput = next.total; r.method = next.method; r.details = slimDetails(next,candidates); changed(owner.id,type); }).catch(() => {});
         changed(owner.id,type); return r;
     }
     function usage(chat,response,record) {
