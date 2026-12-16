@@ -191,6 +191,41 @@
         sync().catch(error => console.warn('[OvoProactive] 同步失败', error.message));
     }
 
+    // 她每发一条就报给服务器：沉默从这一条算起，内容也先记上。
+    // 以前只在他回完以后才同步，她发了但生成没发出去、失败了、或者只发不点回复，服务器都不知道，
+    // 还按上一次回复的时间算沉默，人刚说完话就被当成冷场。
+    let touchQueue = [], touchChatId = '', touchTimer = null;
+    function flushTouches(final = false) {
+        clearTimeout(touchTimer);
+        touchTimer = null;
+        const items = touchQueue.splice(0);
+        if (!items.length || !touchChatId || !ready()) return;
+        request('/sync', 'POST', { touch: { chatId: touchChatId, items } }, final ? { keepalive: true } : {})
+            .catch(error => console.warn('[OvoProactive] 报到失败', error.message));
+    }
+    function userSent(chatId, message) {
+        try {
+            if (!ready() || !message || message.role !== 'user') return;
+            if (message.isHidden || message.hiddenFromDisplay || message.excludeFromContext) return;
+            const chat = (db.characters || []).find(c => c.id === chatId);
+            if (!chat || !isTarget(chat)) return;
+            const at = Math.min(Date.now(), Number(message.timestamp) || Date.now());
+            const text = textOf(message.content).slice(0, 8000);
+            if (captured && captured.chatId === chatId) {
+                captured.lastUserAt = Math.max(captured.lastUserAt || 0, at);
+                if (text) { captured.messages.push({ role: 'user', content: text }); captured.messages = captured.messages.slice(-400); }
+            }
+            if (touchChatId && touchChatId !== chatId) flushTouches();
+            touchChatId = chatId;
+            touchQueue.push({ at, text });
+            // 连着发几条只报一次
+            clearTimeout(touchTimer);
+            touchTimer = setTimeout(flushTouches, 1500);
+        } catch (error) {
+            console.warn('[OvoProactive] 记录发送失败', error.message);
+        }
+    }
+
     // ---------- 收件箱 ----------
 
     function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
@@ -325,9 +360,9 @@
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') onVisible();
-        else { clearInterval(heartbeatTimer); clearInterval(pollTimer); heartbeat(true); }
+        else { flushTouches(true); clearInterval(heartbeatTimer); clearInterval(pollTimer); heartbeat(true); }
     });
-    window.addEventListener('pagehide', () => heartbeat(true));
+    window.addEventListener('pagehide', () => { flushTouches(true); heartbeat(true); });
     // iOS 从后台回来有时只发 pageshow / focus，不发 visibilitychange
     window.addEventListener('pageshow', event => { if (event.persisted) onVisible(); });
     window.addEventListener('focus', () => { if (document.visibilityState === 'visible') pullSoon(); });
@@ -473,5 +508,5 @@
         return sync().then(() => { if (next.enabled) onVisible(); return true; });
     }
 
-    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, pullInbox, settings, patch };
+    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, userSent, pullInbox, settings, patch };
 })();

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, inQuietHours, previewOf, bubblesOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, lastUserMessageAt, notesAfter, generateOfficial, inQuietHours, previewOf, bubblesOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -261,6 +261,37 @@ assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer 
     assert.equal((await fetch(`${bbase}/backup/${id1}`, { headers: auth })).status, 404);
     assert.equal((await fetch(`${bbase}/backups`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
     bserver.close();
+}
+// 她发了消息但这轮生成没发出去：只报到，不带快照。沉默从她这条算，内容进快照，原样请求之后的也补上
+{
+    const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-touch-'));
+    const tstore = new JsonStateStore(path.join(tdir, 'state.json'));
+    const t0 = Date.now() - 60 * 60000;
+    let saved = { chatId: 'c1', capturedAt: t0 - 1000, lastMessageAt: t0 - 2000, body: { model: 'm', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: [{ type: 'text', text: 'yo' }] }] } };
+    const tctx = { ...context, store: tstore, capture: { get: () => saved, save: v => { saved = v; } } };
+    const tserver = createProactiveServer(tctx);
+    await new Promise(resolve => tserver.listen(0, '127.0.0.1', resolve));
+    const tbase = `http://127.0.0.1:${tserver.address().port}`;
+    const tcall = body => fetch(tbase + '/sync', { method: 'POST', headers: { Authorization: 'Bearer ' + context.clientToken, Origin: 'https://example.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await tcall({ snapshot: { chatId: 'c1', systemPrompt: 'SYS', messages: [{ role: 'user', content: 'a' }], lastMessageAt: t0 - 2000 }, settings: { enabled: true, closedMinutes: 50, openMinutes: 50, dailyCap: 5, quietStart: '', quietEnd: '', timezone: 'Asia/Taipei' } })).status, 200);
+    tstore.update(s => { s.lastSeenAt = 0; });
+    assert.equal(whyNot(tstore.get(), Date.now(), tctx), '');
+    const sentAt = Date.now() - 5 * 60000;
+    assert.equal((await tcall({ touch: { chatId: 'c1', items: [{ at: sentAt, text: '[44的消息：我好烦]' }] } })).status, 200);
+    tstore.update(s => { s.lastSeenAt = 0; });
+    assert.equal(lastUserMessageAt(tstore.get(), tctx), sentAt);
+    assert.equal(whyNot(tstore.get(), Date.now(), tctx), '沉默时间还不够');
+    assert.equal(tstore.get().snapshot.messages.at(-1).content, '[44的消息：我好烦]');
+    assert.deepEqual(notesAfter(tstore.get(), 'c1', saved.capturedAt), ['[44的消息：我好烦]']);
+    // 别的聊天的报到不动这个快照
+    assert.equal((await tcall({ touch: { chatId: 'c2', items: [{ at: Date.now(), text: 'x' }] } })).status, 200);
+    assert.equal(tstore.get().snapshot.lastMessageAt, sentAt);
+    // 原样请求通道：她后来说的话跟叫醒的话在同一条里
+    let sentBody;
+    await generateOfficial({ url: 'https://o.example', token: 't' }, saved, 'WAKE', async (url, options) => { sentBody = JSON.parse(options.body); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }); }, ['[44的消息：我好烦]']);
+    assert.equal(sentBody.messages.length, 3);
+    assert.equal(sentBody.messages.at(-1).content, '[44的消息：我好烦]\n\nWAKE');
+    tserver.close();
 }
 server.close();
 console.log('全部通过');

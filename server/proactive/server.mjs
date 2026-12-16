@@ -116,6 +116,31 @@ function cleanSnapshot(value) {
     };
 }
 
+// 她每发一条，OVO 就报一声（就算这轮生成没发出去、失败了，或者她只发不点回复）
+function cleanTouch(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (typeof value.chatId !== 'string' || !value.chatId || value.chatId.length > 200) return null;
+    const items = (Array.isArray(value.items) ? value.items : []).slice(-50).map(item => ({
+        at: Math.min(Date.now(), Number(item?.at) || 0),
+        text: typeof item?.text === 'string' ? item.text.slice(0, 8000) : ''
+    })).filter(item => item.at > 0);
+    return items.length ? { chatId: value.chatId, items } : null;
+}
+
+// 她最后一条消息的时间：快照、原样请求、她发消息时的报到，取最新的
+export function lastUserMessageAt(state, context = {}) {
+    const snapshot = state.snapshot;
+    if (!snapshot) return 0;
+    const capture = context.capture?.get?.();
+    const fromCapture = capture && capture.chatId === snapshot.chatId ? Number(capture.lastMessageAt) || 0 : 0;
+    return Math.max(snapshot.lastMessageAt || 0, fromCapture);
+}
+
+// 原样请求之后她又说的话（那份请求里没有），生成时补在末尾
+export function notesAfter(state, chatId, after) {
+    return (state.userNotes || []).filter(n => n.chatId === chatId && n.at > (after || 0) && n.text).map(n => n.text);
+}
+
 // ---------- 生成 ----------
 
 function mergeRoles(messages) {
@@ -128,12 +153,13 @@ function mergeRoles(messages) {
     return merged;
 }
 
-export function buildPrompt(state, now, { manual = false, open = false } = {}) {
+export function buildPrompt(state, now, { manual = false, open = false, lastMessageAt } = {}) {
     const { snapshot, settings } = state;
     const pending = (state.inbox || []).filter(item => item.chatId === snapshot.chatId).map(item => ({ role: 'assistant', content: item.text }));
+    const lastAt = lastMessageAt ?? (snapshot.lastMessageAt || 0);
     const since = open
-        ? Math.max(snapshot.lastMessageAt || 0, state.lastProactiveAt || 0)
-        : Math.max(snapshot.lastMessageAt || 0, state.lastSeenAt || 0, state.lastProactiveAt || 0);
+        ? Math.max(lastAt, state.lastProactiveAt || 0)
+        : Math.max(lastAt, state.lastSeenAt || 0, state.lastProactiveAt || 0);
     // 关着、开着各一份叫醒的话；手动点试试时她正开着，用开着那份
     const template = (open || manual) ? (settings.openPrompt || DEFAULT_OPEN_WAKE_PROMPT) : (settings.prompt || DEFAULT_WAKE_PROMPT);
     const lines = [template.split('{间隔}').join(describeGap(now - since))];
@@ -342,11 +368,13 @@ export class CaptureStore {
 // 缓存一小时；capturedAt 超过 55 分钟就别指望命中，回退中转
 export const CAPTURE_FRESH_MS = 55 * 60000;
 
-export async function generateOfficial(official, capture, instruction, fetchImpl = fetch) {
+export async function generateOfficial(official, capture, instruction, fetchImpl = fetch, notes = []) {
     const body = structuredClone(capture.body);
     for (const key of Object.keys(body)) if (key.startsWith('__')) delete body[key];
     body.stream = false;
-    body.messages = [...body.messages, { role: 'user', content: instruction }];
+    // 存下这份请求之后她又发的话，跟叫醒的话放在同一条里，前面整段不动，缓存照样读
+    const content = notes.length ? `${notes.join('\n')}\n\n${instruction}` : instruction;
+    body.messages = [...body.messages, { role: 'user', content }];
     const data = await callApi(fetchImpl, official.url.replace(/\/+$/, '') + '/v1/messages',
         { 'Content-Type': 'application/json', Authorization: 'Bearer ' + official.token }, body);
     const blocks = data?.content || [];
@@ -375,10 +403,7 @@ export function whyNot(state, now, context = {}) {
     const day = zonedParts(now, settings.timezone).day;
     if ((state.count?.day === day ? state.count.n : 0) >= settings.dailyCap) return '今天已到上限';
     // 开着时 lastSeenAt 一直在刷新，不能算进沉默计时，否则永远攒不够
-    // 快照的 lastMessageAt 是同步时刻，roll 也会刷新它；有官号捕获时用她最后一条消息的真实时间
-    const capture = context.capture?.get?.();
-    const lastMessageAt = capture && capture.chatId === state.snapshot.chatId && capture.lastMessageAt
-        ? capture.lastMessageAt : (state.snapshot.lastMessageAt || 0);
+    const lastMessageAt = lastUserMessageAt(state, context);
     const since = open
         ? Math.max(lastMessageAt, state.lastProactiveAt || 0, state.lastSkipAt || 0)
         : Math.max(lastMessageAt, state.lastSeenAt || 0, state.lastProactiveAt || 0, state.lastSkipAt || 0);
@@ -394,14 +419,14 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
     if (reason) return { sent: false, reason };
     try {
         const used = [];
-        const prompt = buildPrompt(state, now, { manual: force, open: isOpen(state, now) });
+        const prompt = buildPrompt(state, now, { manual: force, open: isOpen(state, now), lastMessageAt: lastUserMessageAt(state, context) });
         let text, thinking, via = 'relay', usage = null;
         const capture = context.capture?.get?.();
         const captureFresh = context.official?.url && context.official?.token && capture
             && capture.chatId === state.snapshot.chatId && now - (capture.capturedAt || 0) < CAPTURE_FRESH_MS;
         if (captureFresh) {
             try {
-                ({ text, thinking, usage } = await generateOfficial(context.official, capture, prompt.instruction, fetchImpl));
+                ({ text, thinking, usage } = await generateOfficial(context.official, capture, prompt.instruction, fetchImpl, notesAfter(state, capture.chatId, capture.capturedAt)));
                 via = 'official';
             } catch (error) {
                 console.warn('官号通道生成失败，回退中转：', error.message);
@@ -608,7 +633,7 @@ export function createProactiveServer(context) {
             settings: state.settings ? cleanSettings(state.settings, state.settings) : null,
             chatName: state.snapshot?.charName || '',
             messageCount: state.snapshot?.messages.length || 0,
-            lastMessageAt: state.snapshot?.lastMessageAt || 0,
+            lastMessageAt: lastUserMessageAt(state, context),
             lastSeenAt: state.lastSeenAt || 0,
             todayCount: state.count?.day === day ? state.count.n : 0,
             inboxCount: (state.inbox || []).length,
@@ -661,9 +686,21 @@ export function createProactiveServer(context) {
             if (route === '/sync') {
                 const snapshot = body.snapshot ? cleanSnapshot(body.snapshot) : null;
                 const settings = body.settings ? cleanSettings(body.settings, store.get().settings || {}) : null;
+                const touch = cleanTouch(body.touch);
                 store.update(next => {
                     if (snapshot) next.snapshot = snapshot;
                     if (settings) next.settings = settings;
+                    if (touch) {
+                        const cutoff = Date.now() - 3 * 3600000;
+                        next.userNotes = [...(next.userNotes || []).filter(n => n.at > cutoff),
+                            ...touch.items.map(item => ({ chatId: touch.chatId, ...item }))].slice(-50);
+                        if (next.snapshot && next.snapshot.chatId === touch.chatId) {
+                            for (const item of touch.items) {
+                                if (!snapshot && item.text) next.snapshot.messages.push({ role: 'user', content: item.text });
+                                next.snapshot.lastMessageAt = Math.max(next.snapshot.lastMessageAt || 0, item.at);
+                            }
+                        }
+                    }
                     next.lastSeenAt = Date.now();
                 });
                 return reply(200, status());

@@ -81,6 +81,8 @@ window.sendPayResponse = async function(msgId, action) {
 
 
 function addMessageBubble(message, targetChatId, targetChatType) {
+    // 她发的每一条都告诉离线主动消息服务器（不管这轮生成发没发出去）
+    if (message && message.role === 'user' && targetChatType === 'private') window.OvoProactive?.userSent?.(targetChatId, message);
     const interactiveOriginal = window.InteractiveMessages?.sourceOf(message) ? message : null;
     // Business-command readers get a neutral view; rendering retains the actual page object.
     if (interactiveOriginal) message = { ...message, content: '[互动页面]' };
