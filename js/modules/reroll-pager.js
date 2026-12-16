@@ -39,6 +39,54 @@
         }
     }
 
+    // 编辑他的某条回复：编辑前把这一轮原样存成一版，编辑后的成为新的一版（排在最后）。
+    // 比如 roll 了 5 次，选第 3 版改一下：第 3 版原样留着，改过的变成第 6 版。
+    function captureForEdit(chat, messageId) {
+        try {
+            const history = chat?.history || [];
+            const i = history.findIndex(m => m && m.id === messageId);
+            const message = history[i];
+            if (!message || message.role !== 'assistant' || message.isThinking) return null;
+            let a = i;
+            while (a >= 0 && !isTurnStart(history[a])) a--;
+            if (a < 0) return null;
+            const anchor = history[a];
+            const live = history.slice(a + 1, turnEnd(history, a));
+            if (!hasReply(live)) return null;
+            return {
+                anchorId: anchor.id,
+                live: clone(live),
+                hadRolls: Array.isArray(anchor._rolls),
+                rolls: Array.isArray(anchor._rolls) ? clone(anchor._rolls) : null,
+                rollIndex: anchor._rollIndex
+            };
+        } catch (error) {
+            console.warn('[OvoReroll] 编辑前存原版失败', error);
+            return null;
+        }
+    }
+
+    function keepOriginalOnEdit(chat, snapshot) {
+        if (!snapshot) return;
+        const anchor = (chat?.history || []).find(m => m && m.id === snapshot.anchorId);
+        if (!anchor) return;
+        const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
+        const at = Number.isInteger(anchor._rollIndex) && anchor._rollIndex <= rolls.length ? anchor._rollIndex : rolls.length;
+        rolls[at] = snapshot.live;
+        anchor._rolls = rolls;
+        anchor._rollIndex = rolls.length; // 改过的这版排在最后
+    }
+
+    function undoKeepOriginal(chat, snapshot) {
+        if (!snapshot) return;
+        const anchor = (chat?.history || []).find(m => m && m.id === snapshot.anchorId);
+        if (!anchor) return;
+        if (snapshot.hadRolls) anchor._rolls = snapshot.rolls;
+        else delete anchor._rolls;
+        if (snapshot.rollIndex === undefined) delete anchor._rollIndex;
+        else anchor._rollIndex = snapshot.rollIndex;
+    }
+
     function turnState(chat, index) {
         const history = chat?.history || [];
         const anchor = history[index];
@@ -502,7 +550,7 @@
         if (screen) new MutationObserver(() => { if (on && !screen.classList.contains('active')) toggle(); }).observe(screen, { attributes: true, attributeFilter: ['class'] });
     }
 
-    window.OvoRerollPager = { beforeRegenerate, turns, switchTo, toggle, decorate, flushSave };
+    window.OvoRerollPager = { beforeRegenerate, captureForEdit, keepOriginalOnEdit, undoKeepOriginal, turns, switchTo, toggle, decorate, flushSave };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();

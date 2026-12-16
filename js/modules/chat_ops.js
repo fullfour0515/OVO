@@ -491,6 +491,8 @@ async function saveMessageEdit() {
     const htmlMode = document.getElementById('message-edit-html-mode')?.value || 'auto';
     const htmlFound = htmlMode !== 'text' && window.InteractiveMessages?.extract(newText, htmlMode === 'html');
     const originalMessage = JSON.parse(JSON.stringify(chat.history[messageIndex]));
+    // 改他的回复前先把这一轮原样存一版，改过的成为翻页器里新的一版
+    const rollSnapshot = window.OvoRerollPager?.captureForEdit?.(chat, editId) || null;
     if (htmlFound) {
         try {
             const resources = window.InteractiveMessages.editorResources();
@@ -715,8 +717,10 @@ async function saveMessageEdit() {
 
     // 编辑了他的某条回复：这一轮里的工具返回不再进上下文（卡片保留），给上下文瘦身
     const trimmedCards = trimToolResultsOfTurn(chat, editId);
+    if (rollSnapshot) window.OvoRerollPager.keepOriginalOnEdit(chat, rollSnapshot);
     const saved = editType === 'group' ? await saveGroup(chat.id) : await saveCharacter(chat.id);
     if (saved === false) {
+        if (rollSnapshot) window.OvoRerollPager.undoKeepOriginal(chat, rollSnapshot);
         trimmedCards.forEach(({ message, card }) => { message.mcpActivity = card; });
         const index = chat.history.findIndex(message => message.id === editId);
         if (index !== -1) {
