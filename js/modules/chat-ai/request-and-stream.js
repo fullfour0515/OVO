@@ -746,7 +746,11 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             throw cancelledError;
         }
         traceStage('收完了，记一下进度');
-        if (replyTask) await window.ReplyResilience.markFinalizing(replyTask, fullResponse);
+        // 记进度只是保险，数据库卡住时别把已经收到的回复也卡住：记不上就照常显示
+        if (replyTask) {
+            try { await window.ReplyResilience.markFinalizing(replyTask, fullResponse); }
+            catch (progressError) { console.warn('[ReplyResilience] 记进度失败，照常显示回复:', progressError); }
+        }
         traceStage('放进聊天记录、存到本机');
         if (replyOptions.memberTask && replyOptions.onResult) {
             await replyOptions.onResult({ fullResponse, replyTask, runtimeChat: chat, apiUsage: { ...window.RoleApiBindings.describe(apiConfig), elapsedMs: Date.now() - apiStartedAt } });
