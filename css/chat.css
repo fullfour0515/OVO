@@ -3102,6 +3102,10 @@
 /* 长记录滚动：离屏幕远的旧气泡跳过排版和绘制（高度由脚本先量好） */
 #message-area > .message-wrapper.ovo-lazy-paint {
     content-visibility: auto;
+    /* 跳过绘制的气泡会把伸出自己右边的东西裁掉（比如 token 小标签的最后一个字），
+       往右借 8px 边距让它画得下；内容位置不变 */
+    margin-right: -8px;
+    padding-right: 8px;
 }
 
 /* 语音转文字里的中文翻译另起一行 */
