@@ -1,7 +1,7 @@
 // --- 一起听（在聊天里）---
 // 在播放器里邀请他一起听以后，不再开小弹窗聊天：
-// 一起听时，他每次回你，上下文带上歌手、歌名、最近 4 句歌词、播放列表附近 15 首和你最近喜欢的 15 首；
-// 没在一起听时，带你每个歌单各 10 首和最近喜欢的 10 首加搜歌提示。这段只临时挂在这一轮最后，不存进聊天记录，不会越堆越多。
+// 一起听时，他每次回你，上下文带上歌手、歌名、最近 4 句歌词、播放列表附近 15 首和从你喜欢的歌里随机抽的 15 首；
+// 没在一起听时，带你每个歌单各 10 首和从喜欢里随机抽的 10 首加搜歌提示。这段只临时挂在这一轮最后，不存进聊天记录，不会越堆越多。
 // 搜歌没放成，聊天里记一句没放成和原因（不带歌单），他下一轮知道。
 // 他写 [切歌：歌名] 从列出的歌里切，写 [搜歌：歌名] 去曲库搜着放；标记从显示里去掉，聊天里留一条灰色提示。
 (function () {
@@ -78,8 +78,13 @@
     function taker(seen) {
         return (keys, limit) => { let n = 0; return (keys || []).map(find).filter(Boolean).filter(tr => { if (n >= limit || seen.has(tr.key)) return false; seen.add(tr.key); n++; return true; }); };
     }
-    // 喜欢是按点的先后追加的，最近点的在最后
-    const recentLiked = d => [...(d.liked || [])].reverse();
+    // 喜欢的歌每次随机抽，不再总是最近点的那十几首（她不常点喜欢，老是那几首）。
+    // 这段只挂在这一轮最后、不进缓存前缀，每轮换一批不影响缓存。
+    const shuffledLiked = d => {
+        const list = [...(d.liked || [])];
+        for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+        return list;
+    };
 
     // 没在一起听：她的歌单 + 搜歌提示，一放成就开始一起听，之后就能看到歌词。
     function idlePrompt(character) {
@@ -100,8 +105,8 @@
                 if (rows.length) out.push(`${me}的歌单「${pl.name}」（${(pl.keys || []).length} 首）：${rows.map(label).join('；')}`);
                 else if ((pl.keys || []).length) out.push(`${me}的歌单「${pl.name}」（${pl.keys.length} 首）`);
             });
-            const liked = take(recentLiked(d), LIKED_IDLE);
-            if (liked.length) out.push(`${me}最近喜欢的歌（共 ${(d.liked || []).length} 首）：${liked.map(label).join('；')}`);
+            const liked = take(shuffledLiked(d), LIKED_IDLE);
+            if (liked.length) out.push(`${me}喜欢的歌里随手抽的几首（一共 ${(d.liked || []).length} 首）：${liked.map(label).join('；')}`);
         }
         if (!out.length) return '';
         return `${out.join('\n')}\n想放这些歌，写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，直接从${me}的曲库放。`;
@@ -132,8 +137,8 @@
             const rows = slice.map(find).filter(Boolean).map(tr => { seen.add(tr.key); return `${tr.key === d.current ? '▶ ' : '  '}${label(tr)}`; });
             out.push(`播放列表（共 ${queue.length} 首${queue.length > slice.length ? '，这里列出当前附近的' : ''}）：\n${rows.join('\n')}`);
         }
-        const liked = take(recentLiked(d), LIKED_TOGETHER);
-        if (liked.length) out.push(`${me}最近喜欢的歌（共 ${(d.liked || []).length} 首，上面列过的不重复）：${liked.map(label).join('；')}`);
+        const liked = take(shuffledLiked(d), LIKED_TOGETHER);
+        if (liked.length) out.push(`${me}喜欢的歌里随手抽的几首（一共 ${(d.liked || []).length} 首，上面列过的不重复）：${liked.map(label).join('；')}`);
 
         out.push(`切歌：在回复里写 [切歌：歌名] 或 [切歌：歌名 — 歌手]，只从上面列出的歌里挑。\n搜歌：想放列表里没有的歌，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就接在当前这首后面放。\n这两个标记都不会显示给${me}。`);
         return `<listening_together>\n${out.join('\n\n')}\n</listening_together>`;
