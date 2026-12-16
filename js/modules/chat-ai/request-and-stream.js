@@ -729,7 +729,9 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
             cancelledError.name = 'AbortError';
             throw cancelledError;
         }
+        traceStage('收完了，记一下进度');
         if (replyTask) await window.ReplyResilience.markFinalizing(replyTask, fullResponse);
+        traceStage('放进聊天记录、存到本机');
         if (replyOptions.memberTask && replyOptions.onResult) {
             await replyOptions.onResult({ fullResponse, replyTask, runtimeChat: chat, apiUsage: { ...window.RoleApiBindings.describe(apiConfig), elapsedMs: Date.now() - apiStartedAt } });
             return;
@@ -751,8 +753,11 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                 if (message && !message.replyRequestId) message.replyRequestId = replyTask.id;
             });
         }
+        traceStage('再存一次本机');
         if (apiConfig._roleBinding || replyTask) await persistTargetChat();
+        traceStage('登记这次回复完成');
         if (replyTask) await window.ReplyResilience.complete(replyTask);
+        traceStage('收尾');
         if (!isBackground && !isSummary && chatType === 'private' && window.FollowUpReply) {
             try {
                 await window.FollowUpReply.scheduleAfterReply(chatId, chat.history.slice(historyLengthBefore));
@@ -1627,8 +1632,10 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         if (replyOptions.signal) replyOptions.signal.removeEventListener('abort', abortMemberRequest);
         stopReplyWatchdog();
         if (window.OvoThinkingLive) window.OvoThinkingLive.end(chatId);
+        // 收尾的进度登记不等它：数据库卡住时「正在输入」不能跟着一直转
         if (replyTask && window.ReplyResilience) {
-            try { await window.ReplyResilience.flush(replyTask); } catch (_) { /* best effort lifecycle checkpoint */ }
+            const flushing = window.ReplyResilience.flush(replyTask).catch(() => {});
+            await Promise.race([flushing, new Promise(resolve => setTimeout(resolve, 3000))]);
         }
         if (!isBackground && !replyOptions.memberTask) {
             if (currentReplyAbortController === requestAbortController) currentReplyAbortController = null;

@@ -25,8 +25,10 @@
     let writeTail = Promise.resolve();
 
     // 队列覆盖事务提交、回读核验和页面同步，普通保存不能插入提交后的空档。
+    // 每一步都限时：以前一条写卡住，整条队列后面的保存全部跟着卡死
     function queueWrite(task) {
-        const next = writeTail.then(task);
+        const guarded = () => typeof window.ovoDbGuard === 'function' ? window.ovoDbGuard(task, '保存聊天') : task();
+        const next = writeTail.then(guarded);
         writeTail = next.catch(() => {});
         return next;
     }
@@ -368,12 +370,22 @@
     }
 
     // 所有普通角色写入也检查整理修订号，防止其他标签页旧副本写回已删除字段。
+    // 这一页上次写进去的版本号。和内存里的一样，就不用先把整段聊天从数据库读出来比对（大聊天读一遍要好几秒）。
+    // 别的页面写过（多开时）会广播一声，收到就全部作废，下次老老实实读盘。
+    const knownDisk = new Map();
+    let peers = null;
+    try { peers = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ovo-status-storage') : null; } catch (_) { peers = null; }
+    if (peers) peers.onmessage = () => knownDisk.clear();
+    const announce = () => { try { peers?.postMessage({ at: Date.now() }); } catch (_) { /* 只有一个页面时无所谓 */ } };
     async function persistChats(table, records) {
         const write = async () => {
             const synced = [];
+            const written = [];
             await dexieDB.transaction('rw', table, async () => {
                 const prepared = [];
                 for (const record of records) {
+                    const key = `${table.name}:${record.id}`;
+                    if (knownDisk.has(key) && knownDisk.get(key) === revision(record)) { prepared.push(record); written.push([key, revision(record)]); continue; }
                     const disk = await table.get(record.id);
                     if (disk && revision(disk) !== revision(record)) {
                         const patches = templateCleanupPatch(record, disk);
@@ -381,10 +393,13 @@
                         const updated = { ...record, history: record.history.map(message => ({ ...message })), _statusStorageRevision: revision(disk) };
                         applyTemplatePatch(updated, disk, patches);
                         prepared.push(updated); synced.push({ record, disk, patches });
-                    } else prepared.push(record);
+                        written.push([key, revision(updated)]);
+                    } else { prepared.push(record); written.push([key, revision(record)]); }
                 }
                 await table.bulkPut(prepared);
             });
+            written.forEach(([key, value]) => knownDisk.set(key, value));
+            announce();
             for (const { record, disk, patches } of synced) applyTemplatePatch(record, disk, patches);
         };
         // 钱包等调用可能已在 Dexie 事务中；此时数据库自身排队，不能等待持锁事务后的队列。
@@ -482,7 +497,7 @@
                                 || findChat(group.type, group.chatId) !== source || busy(group.type, group.chatId)) {
                                 throw new Error('会话在执行前发生变化，未处理，请重新预览');
                             }
-                            await table.put(draft);
+                            await table.put(draft); knownDisk.clear(); announce();
                             verifyChanges(await table.get(group.chatId), draft, changes);
                             await dexieDB.globalSettings.put({ key: '_statusStorageLastRun', value: nextResult });
                         });
@@ -624,7 +639,7 @@
                     await dexieDB.transaction('rw', table, dexieDB.globalSettings, async () => {
                         const disk = await table.get(group.chatId);
                         if (!disk || revision(disk) !== revision(source) || JSON.stringify(source) !== serialized || busy(group.type, group.chatId)) throw new Error('会话发生变化或已删除，请重新预览');
-                        await table.put(draft);
+                        await table.put(draft); knownDisk.clear(); announce();
                         await dexieDB.globalSettings.put({ key: '_statusStorageLastRun', value: { ...result, completed: [...result.completed, item] } });
                     });
                     for (const change of applied) restoreChange(source, change, force);
@@ -663,7 +678,7 @@
                 if ((disk && revision(disk) !== revision(sources[index])) || JSON.stringify(sources[index]) !== serialized[index]
                     || busy('private', sources[index].id)) throw new Error('会话发生变化，请重新载入后设置');
             }
-            if (drafts.length) await dexieDB.characters.bulkPut(drafts);
+            if (drafts.length) await dexieDB.characters.bulkPut(drafts); knownDisk.clear(); announce();
             if (global) {
                 const disk = await dexieDB.globalSettings.get('statusStorageSettings');
                 if ((disk?.value?.revision || 0) !== (db.statusStorageSettings?.revision || 0)) throw new Error('其他页面已更新保存设置，请重新载入');

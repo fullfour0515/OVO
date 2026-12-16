@@ -293,6 +293,61 @@ const performFullSave = async () => {
     }
 };
 
+// 本机数据库卡死保护：iPhone 上切到后台再回来，IndexedDB 偶尔整个没反应，写进去的请求永远不回。
+// 以前一条卡住，后面所有保存跟着排队卡住：「正在输入」一直转、换版本列表不刷新、大退后回复没了。
+// 现在每次写都限时；超时就把数据库连接关掉重开，再写一次。两次都不行就报错放手，界面不再跟着卡。
+const OVO_DB_WRITE_TIMEOUT_MS = 20000;
+let ovoDbReopening = null;
+function ovoDbLog(event, label, extra = '') {
+    try {
+        const list = JSON.parse(localStorage.getItem('ovo_db_guard_log_v1') || '[]');
+        list.push({ at: Date.now(), event, label, extra: String(extra || '').slice(0, 200), visible: document.visibilityState });
+        localStorage.setItem('ovo_db_guard_log_v1', JSON.stringify(list.slice(-60)));
+    } catch (_) { /* 诊断不影响保存 */ }
+}
+async function ovoReopenDb(reason = '') {
+    if (ovoDbReopening) return ovoDbReopening;
+    ovoDbReopening = (async () => {
+        ovoDbLog('reopen', reason);
+        try { dexieDB.close({ disableAutoOpen: false }); } catch (_) { try { dexieDB.close(); } catch (__) { /* 已经关了 */ } }
+        await dexieDB.open();
+    })();
+    try { await ovoDbReopening; } finally { ovoDbReopening = null; }
+}
+const ovoDbStuck = error => !!error && (error.name === 'DbTimeoutError' || error.name === 'DatabaseClosedError' || error.name === 'InvalidStateError'
+    || /connection to indexed database server lost|database connection is closing|database has been closed|UnknownError/i.test(`${error.name} ${error.message}`));
+async function ovoDbGuard(run, label = '写本机数据库', timeoutMs = OVO_DB_WRITE_TIMEOUT_MS) {
+    const attempt = ms => {
+        let timer;
+        return Promise.race([
+            Promise.resolve().then(run),
+            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`${label}超过 ${Math.round(ms / 1000)} 秒没反应`), { name: 'DbTimeoutError' })), ms); })
+        ]).finally(() => clearTimeout(timer));
+    };
+    const startedAt = Date.now();
+    try {
+        const result = await attempt(timeoutMs);
+        if (Date.now() - startedAt > 5000) ovoDbLog('slow', label, `${Date.now() - startedAt}ms`);
+        return result;
+    } catch (error) {
+        if (!ovoDbStuck(error)) throw error;
+        ovoDbLog('stuck', label, error.message);
+        try { await Promise.race([ovoReopenDb(label), new Promise((_, reject) => setTimeout(() => reject(new Error('重开数据库也没反应')), 10000))]); }
+        catch (reopenError) { ovoDbLog('reopen-failed', label, reopenError.message); throw Object.assign(new Error('本机数据库没反应，这次没存上。大退重进后再试。'), { name: 'DbTimeoutError' }); }
+        try {
+            const result = await attempt(timeoutMs * 1.5);
+            ovoDbLog('recovered', label);
+            return result;
+        } catch (retryError) {
+            ovoDbLog('retry-failed', label, retryError.message);
+            if (ovoDbStuck(retryError)) throw Object.assign(new Error('本机数据库没反应，这次没存上。大退重进后再试。'), { name: 'DbTimeoutError' });
+            throw retryError;
+        }
+    }
+}
+window.ovoDbGuard = ovoDbGuard;
+window.ovoReopenDb = ovoReopenDb;
+
 const saveData = async () => {
     if (saveDataPromise) {
         saveDataRequestedWhileRunning = true;
@@ -337,7 +392,7 @@ const saveSingleChatRecord = async (table, collection, id, queueMap, label) => {
                 const record = collection.find(item => item.id === id);
                 if (!record) return false;
                 if (window.StatusStorage) await window.StatusStorage.persistChats(table, [record]);
-                else await table.put(record);
+                else await ovoDbGuard(() => table.put(record), '保存聊天');
             } while (state.requested);
             window.ChatTokenStats?.changed(id, table === dexieDB.groups ? 'group' : 'private');
             window.StorageSaveHealth.success((table === dexieDB.groups ? 'group:' : 'private:') + id);

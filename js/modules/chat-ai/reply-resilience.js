@@ -66,7 +66,10 @@
         task.updatedAt = Date.now();
         if (task.ownerId === ownerId && RUNNING_STATES.has(task.state)) activeTasks.set(task.id, task);
         else activeTasks.delete(task.id);
-        await store.put(cloneSafe(task));
+        const record = cloneSafe(task);
+        // 限时：数据库卡住时不能把回复也卡住（回复本身照常进行，只是这次进度没记上）
+        if (typeof window.ovoDbGuard === 'function') await window.ovoDbGuard(() => store.put(record), '登记回复进度', 8000);
+        else await store.put(record);
         return task;
     }
 
@@ -100,7 +103,7 @@
         if (!id) return null;
         if (activeTasks.has(id)) return activeTasks.get(id);
         const store = table();
-        const task = store ? await store.get(id) : null;
+        const task = store ? await (typeof window.ovoDbGuard === 'function' ? window.ovoDbGuard(() => store.get(id), '读回复进度', 8000) : store.get(id)) : null;
         if (task) activeTasks.set(id, task);
         return task || null;
     }
@@ -108,7 +111,7 @@
     async function findRecoverable(chatId, chatType, userMessageId, isBackground, memberId = '') {
         const store = table();
         if (!store) return null;
-        const candidates = await store.where('chatId').equals(chatId).toArray();
+        const candidates = await (typeof window.ovoDbGuard === 'function' ? window.ovoDbGuard(() => store.where('chatId').equals(chatId).toArray(), '读回复进度', 8000) : store.where('chatId').equals(chatId).toArray());
         return candidates
             .filter(task => task.chatType === chatType && !!task.isBackground === !!isBackground && PENDING_STATES.has(task.state)
                 && (task.memberId || '') === memberId
