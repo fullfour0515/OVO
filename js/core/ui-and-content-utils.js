@@ -910,7 +910,11 @@ function getPlainModeContent(responseData) {
             const end = findClosingSquareBracket(responseData, i);
             if (end !== -1) {
                 const block = responseData.substring(i, end + 1);
-                if (isPlainModeSpecialBracket(block)) {
+                // 他在话里提到「[X的消息：]」这种格式时当普通字：空壳，或者写在一行中间的，都不算一条新消息
+                const msgShell = block.match(/^\[[^\[\]\n]+?的消息[：:]([\s\S]*)\]$/);
+                const midLine = /[^\s]$/.test(buffer.slice(buffer.lastIndexOf('\n') + 1));
+                const literalShell = msgShell && (!msgShell[1].trim() || midLine);
+                if (!literalShell && isPlainModeSpecialBracket(block)) {
                     flush();
                     // 他顺手把整段套进一个「…的消息：」里时，照样按空行拆成几个气泡
                     const wrapped = block.match(/^\[([^\[\]\n]+?)的消息[：:]([\s\S]*)\]$/);
