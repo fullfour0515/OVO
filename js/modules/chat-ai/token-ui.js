@@ -17,6 +17,17 @@ function openTokenDistributionModal(charId, chatType = 'private', reason = '') {
     }
     if (!data) return;
     const visibleData = { ...data, details: data.details.some(d => d.key === 'worldBook') ? data.details : [...data.details, { key: 'worldBook', name: '世界书', value: 0, desc: '本次上下文未注入世界书。' }] };
+    // 世界书那行再列出「开着、但没在发出去的内容里原样认出来」的条目，好知道哪条被算到了别处
+    const wbIndex = visibleData.details.findIndex(d => d.key === 'worldBook'), candidates = data._context?.candidates || [];
+    if (wbIndex >= 0 && candidates.length) {
+        const hit = new Set((visibleData.details[wbIndex].sources || []).map(s => s.id));
+        const miss = candidates.filter(c => c.key === 'worldBook' && !hit.has(c.id));
+        if (miss.length) {
+            visibleData.details = visibleData.details.slice();
+            const wb = visibleData.details[wbIndex];
+            visibleData.details[wbIndex] = { ...wb, desc: `${wb.desc || ''}\n\n开着但没原样认出来的条目（字数算到了别的行）：\n${miss.map(c => `${c.desc || c.id} · 约 ${c.text.length} 字`).join('\n')}` };
+        }
+    }
     renderTokenDistributionModal(charId, visibleData); modal._tokenData = data;
     document.getElementById('token-method').textContent = `${data.model || '尚未选择模型'} · ${data.method}${data.mediaUnknown ? '\n当前数字为文字部分，图片等媒体用量待接口核对。' : ''}${data.encodedMediaText ? '\n检测到媒体编码嵌入文字，请点击检测纠错查看原因。' : ''}${data.pending.length ? '\n' + data.pending.join('；') : ''}`;
     const change = ChatTokenStats.delta(charId, chatType, data);

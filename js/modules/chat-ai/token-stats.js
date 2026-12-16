@@ -133,11 +133,13 @@ const ChatTokenStats = (() => {
         texts.forEach(t => { if (t && t.trim()) counts.set(t, (counts.get(t) || 0) + 1); });
         const claimed = [];
         [...counts.keys()].sort((a, b) => b.length - a.length).forEach(h => {
-            let left = counts.get(h), from = 0, i;
-            while (left > 0 && (i = value.indexOf(h, from)) !== -1) {
+            // 从后往前认：聊天记录总在系统提示词后面。去掉「X的消息：」外壳后，一句「晚安」可能和世界书里单独一段一模一样，
+            // 从前往后找会把世界书那段错认成聊天记录，整条世界书就对不上了，被拆进系统规则和其他里。
+            let left = counts.get(h), from = value.length, i;
+            while (left > 0 && from >= 0 && (i = value.lastIndexOf(h, from)) !== -1) {
                 const end = i + h.length;
-                if (isEdge(i, end) && !claimed.some(([s, e]) => i < e && end > s)) { claimed.push([i, end]); left--; from = end; }
-                else from = i + 1;
+                if (isEdge(i, end) && !claimed.some(([s, e]) => i < e && end > s)) { claimed.push([i, end]); left--; from = i - h.length; }
+                else from = i - 1;
             }
         });
         const sysAt = value.indexOf('[System Instruction]');

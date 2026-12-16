@@ -390,6 +390,7 @@
     box-sizing: border-box;
 }
 .token-detail-desc:empty { display: none; }
+.token-detail-sources { flex-basis: 100%; margin: 6px 0 0 20px; font-size: 11px; line-height: 1.45; color: #666; white-space: pre-line; overflow-wrap: anywhere; }
 
 .token-distribution-close {
     width: 100%;

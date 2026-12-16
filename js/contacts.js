@@ -486,10 +486,18 @@ function renderTokenDistributionModal(charId, data) {
             <div class="token-detail-bar"><div class="token-detail-bar-fill" style="width:${pct}%;background:${color}"></div></div>
         `;
         div.dataset.desc = item.desc || '';
+        // 点一行就在这一行下面展开它包含哪些来源；再点一次收起。原来写在列表外面，手机上常常在屏幕外，看着像没反应。
         div.addEventListener('click', function () {
-            listEl.querySelectorAll('.token-detail-item').forEach(el => el.classList.remove('active'));
+            const wasOpen = this.classList.contains('active');
+            listEl.querySelectorAll('.token-detail-item').forEach(el => { el.classList.remove('active'); el.querySelector('.token-detail-sources')?.remove(); });
+            if (descEl) descEl.textContent = '';
+            if (wasOpen) return;
             this.classList.add('active');
-            if (descEl) descEl.textContent = this.dataset.desc || '';
+            const box = document.createElement('div');
+            box.className = 'token-detail-sources';
+            box.textContent = this.dataset.desc || '这一项没有更细的来源。';
+            this.appendChild(box);
+            box.scrollIntoView({ block: 'nearest' });
         });
         listEl.appendChild(div);
     });
