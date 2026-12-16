@@ -1,4 +1,4 @@
-// 回复 token 小标签：每次回复的最后一条气泡旁显示「13.6k tokens」，点开看明细
+// 回复 token 小标签：每次回复的最后一条气泡旁显示「13.6 tks」（单位千），点开看明细
 // （输入里缓存命中多少、输出里思考和回答各多少、首响应、耗时、速度、按官方价算的费用）。
 // 数据在回复完成时写到那条消息的 tokenStats 上，跟着聊天记录一起保存。
 (function () {
@@ -85,6 +85,11 @@
         return n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n);
     }
 
+    function kilo(n) {
+        n = Number(n) || 0;
+        return (n / 1000).toFixed(n >= 100000 ? 0 : 1);
+    }
+
     function money(n) {
         return n >= 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(5)}`;
     }
@@ -113,7 +118,8 @@
         // 外面的小标签和 Kelivo 一样显示当前这一次的大小；调工具时取最后一次请求，几次加起来的总数在面板里
         const lastRound = Array.isArray(s.rounds) && s.rounds.length > 1 ? s.rounds[s.rounds.length - 1] : null;
         const shown = lastRound && lastRound.input != null ? (lastRound.input || 0) + (lastRound.output || 0) : (s.input || 0) + (s.output || 0);
-        tag.textContent = `${s.estimated ? '≈' : ''}${short(shown)} tokens`;
+        // 外面的小标签写短一点（81.6 tks = 81.6k tokens），长气泡旁边不会被挤
+        tag.textContent = `${s.estimated ? '≈' : ''}${kilo(shown)} tks`;
         tag.addEventListener('click', event => { event.stopPropagation(); open(message); });
         row.appendChild(tag);
     }
