@@ -587,7 +587,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
     const sentStickerRegex = /\[(?:.+?)发送的表情包[：:](.+?)\]/i;
     const receivedStickerRegex = /\[(?:.*?的)?表情包[：:](.+?)\]/i;
     
-    const photoVideoRegex = /\[(?:.+?)发来的照片\/视频[：:]([\s\S]+?)\]/;
+    const photoVideoRegex = /\[(?:.+?)发来的(?:照片|图片)\/视频[：:]([\s\S]+?)\]/;
     const privateSentTransferRegex = /\[.*?给你转账[：:]([\d.,]+)元[；;]备注[：:](.*?)\]/;
     const privateReceivedTransferRegex = /\[.*?的转账[：:]([\d.,]+)元[；;]备注[：:](.*?)\]/;
     const groupTransferRegex = /\[(.*?)\s*向\s*(.*?)\s*转账[：:]([\d.,]+)元[；;]备注[：:](.*?)\]/;
