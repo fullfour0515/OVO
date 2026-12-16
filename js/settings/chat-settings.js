@@ -2271,12 +2271,12 @@ function loadSettingsToSidebar() {
         (function () {
             let box = document.getElementById('setting-plain-text-replies');
             if (!box) {
-                const anchor = document.getElementById('setting-call-speech-language')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
+                const anchor = document.getElementById('setting-reply-count-enabled')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
                 if (anchor) {
                     const row = document.createElement('div');
                     row.className = 'kkt-item';
                     row.innerHTML = '<div class="kkt-item-label">普通消息不用套格式<div style="font-size:12px;opacity:.6;margin-top:2px;">他直接写字，空一行就是下一个气泡；语音、表情包、引用、撤回照旧带格式</div></div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-plain-text-replies"><span class="kkt-slider"></span></label></div>';
-                    anchor.after(row);
+                    if (anchor.querySelector('#setting-reply-count-enabled')) anchor.before(row); else anchor.after(row);
                     box = row.querySelector('input');
                 }
             }
