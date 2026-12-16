@@ -477,7 +477,13 @@
                 option.textContent = character.remarkName || character.realName || '未命名角色';
                 previewCharacter.appendChild(option);
             });
-            if (characters.some(character => character.id === previous)) previewCharacter.value = previous;
+            if (characters.some(character => character.id === previous)) { previewCharacter.value = previous; return; }
+            // 默认选当前打开的单聊，没有就选最近聊过的那个
+            const openId = (typeof currentChatId !== 'undefined' && typeof currentChatType !== 'undefined' && currentChatType === 'private') ? currentChatId : null;
+            if (openId && characters.some(character => character.id === openId)) { previewCharacter.value = openId; return; }
+            const lastAt = character => { const h = character.history; const m = Array.isArray(h) && h.length ? h[h.length - 1] : null; return Number(m && m.timestamp) || 0; };
+            const recent = characters.slice().sort((a, b) => lastAt(b) - lastAt(a))[0];
+            if (recent) previewCharacter.value = recent.id;
         }
 
         function renderPreview() {
