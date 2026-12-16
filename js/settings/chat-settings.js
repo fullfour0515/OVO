@@ -2278,6 +2278,14 @@ function loadSettingsToSidebar() {
                     row.innerHTML = '<div class="kkt-item-label">普通消息不用套格式<div style="font-size:12px;opacity:.6;margin-top:2px;">他直接写字，空一行就是下一个气泡；语音、表情包、引用、撤回照旧带格式</div></div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-plain-text-replies"><span class="kkt-slider"></span></label></div>';
                     if (anchor.querySelector('#setting-reply-count-enabled')) anchor.before(row); else anchor.after(row);
                     box = row.querySelector('input');
+                    // 一拨就存，不用再点保存：之前拨了没存，回复照旧不拆
+                    box.addEventListener('change', async () => {
+                        const ch = db.characters.find(c => c.id === currentChatId);
+                        if (!ch) return;
+                        ch.plainTextReplies = box.checked;
+                        try { await saveCharacter(ch.id); showToast(box.checked ? '已开启：空一行就是下一个气泡' : '已关闭'); }
+                        catch (error) { showToast('没存上，再拨一次试试'); }
+                    });
                 }
             }
             if (box) box.checked = !!e.plainTextReplies;
