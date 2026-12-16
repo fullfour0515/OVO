@@ -899,7 +899,7 @@ function getPlainModeContent(responseData) {
     const results = [];
     let buffer = '';
     const flush = () => {
-        buffer.split(/\n[ \t\u3000]*\n/).map(part => part.trim()).filter(Boolean)
+        buffer.split(/\r?\n[ \t\u3000\r]*\n/).map(part => part.trim()).filter(Boolean)
             .forEach(part => results.push({ type: 'text', content: `[unknown的消息：${part}]` }));
         buffer = '';
     };
@@ -912,7 +912,11 @@ function getPlainModeContent(responseData) {
                 const block = responseData.substring(i, end + 1);
                 if (isPlainModeSpecialBracket(block)) {
                     flush();
-                    results.push(...getMixedContent(block));
+                    // 他顺手把整段套进一个「…的消息：」里时，照样按空行拆成几个气泡
+                    const wrapped = block.match(/^\[([^\[\]\n]+?)的消息[：:]([\s\S]*)\]$/);
+                    const parts = wrapped ? wrapped[2].split(/\r?\n[ \t\u3000\r]*\n/).map(part => part.trim()).filter(Boolean) : [];
+                    if (parts.length > 1) parts.forEach(part => results.push({ type: 'text', content: `[${wrapped[1]}的消息：${part}]` }));
+                    else results.push(...getMixedContent(block));
                     i = end + 1;
                     continue;
                 }
