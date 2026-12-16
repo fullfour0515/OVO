@@ -120,7 +120,25 @@
     const IDLE_LIMIT = 120;         // 秒：开始回了以后中途多久没新数据就算断了
     let lastError = null;           // { chatId, at, message }
 
+    // 边到边显示以前是每收到一小块网络数据就把整段思考重写一遍再量高度，思考越长越卡。
+    // 现在最多每 120ms 画一次，只把新来的那一截接在后面。
+    let livePending = false, lastLivePaint = 0;
     function liveUpdate() {
+        if (livePending) return;
+        livePending = true;
+        const wait = Math.max(0, 120 - (Date.now() - lastLivePaint));
+        setTimeout(() => requestAnimationFrame(() => { livePending = false; lastLivePaint = Date.now(); paintLive(); }), wait);
+    }
+
+    function setGrowingText(el, text) {
+        const node = el.firstChild;
+        const shown = el._srShownLen || 0;
+        if (node && node.nodeType === 3 && !node.nextSibling && shown && text.length >= shown && node.length === shown) node.appendData(text.slice(shown));
+        else el.textContent = text;
+        el._srShownLen = text.length;
+    }
+
+    function paintLive() {
         if (!generating || !generating.live) return;
         const screen = document.getElementById(SCREEN_ID);
         if (!screen) return;
@@ -131,10 +149,10 @@
         if (think) {
             think.style.display = live.reasoning ? '' : 'none';
             const box = think.querySelector('div');
-            if (box) { box.textContent = live.reasoning; box.scrollTop = box.scrollHeight; }
+            if (box) { setGrowingText(box, live.reasoning); box.scrollTop = box.scrollHeight; }
         }
         const text = screen.querySelector('.sr-live-text');
-        if (text) { text.style.display = live.content ? '' : 'none'; text.textContent = live.content; }
+        if (text) { text.style.display = live.content ? '' : 'none'; setGrowingText(text, live.content); }
     }
 
     async function readStream(response, protocol, live, watchdog) {
@@ -267,6 +285,19 @@
             await saveCharacter(chat.id);
         } catch (error) {
             const userStopped = error?.name === 'AbortError' && !generating?.timedOut;
+            const stoppedPartial = userStopped ? splitThinking(live.content).content : '';
+            if (stoppedPartial) {
+                // 自己点了停：写出来的那一半也留成一版，不整份丢掉
+                r.versions.push({
+                    id: `sr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                    at: Date.now(), model: apiConfig.model || '', content: stoppedPartial,
+                    reasoning: [live.reasoning, splitThinking(live.content).reasoning].filter(Boolean).join('\n\n').trim(),
+                    usage, seconds: Math.round((Date.now() - generating.startedAt) / 1000), messageCount: history.length, incomplete: true
+                });
+                r.index = r.versions.length - 1;
+                await saveCharacter(chat.id).catch(() => {});
+                showToast('已停下，写到一半的留成一版了');
+            }
             if (!userStopped) {
                 let message = generating?.timedOut || error?.message || String(error);
                 if (!generating?.timedOut && error instanceof TypeError) message = `网络请求失败：${message}（连接被断开，或者接口地址不通）`;
