@@ -90,7 +90,8 @@
     function idlePrompt(character) {
         if (!character || !P()) return '';
         const me = userName(character);
-        const digest = libraryDigest(character);
+        // 设置里关掉「没一起听时把歌单给他看」：只留搜歌那一句，不列歌名（排查英文思考时用）
+        const digest = db.musicSettings?.idleDigest === false ? '' : libraryDigest(character);
         return `<listening_together>\n${digest ? digest + '\n' : ''}想放别的歌给${me}听，写 [搜歌：歌名] 或 [搜歌：歌名 — 歌手]，会去曲库搜，搜到就放。一放你们就开始一起听，之后你能看到正在放的歌和歌词。这些标记不会显示给${me}。\n</listening_together>`;
     }
 
