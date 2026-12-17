@@ -391,8 +391,17 @@ const saveSingleChatRecord = async (table, collection, id, queueMap, label) => {
                 state.requested = false;
                 const record = collection.find(item => item.id === id);
                 if (!record) return false;
-                if (window.StatusStorage) await window.StatusStorage.persistChats(table, [record]);
-                else await ovoDbGuard(() => table.put(record), '保存聊天');
+                // 每次存聊天记下花了多久（含排队），存储分析页能看到；超过 2 秒才记，免得刷掉有用的
+                const startedAt = Date.now();
+                try {
+                    if (window.StatusStorage) await window.StatusStorage.persistChats(table, [record]);
+                    else await ovoDbGuard(() => table.put(record), '保存聊天');
+                } catch (error) {
+                    ovoDbLog('save-failed', record.remarkName || record.name || id, `${Date.now() - startedAt}ms ${error?.name || ''} ${error?.message || ''}`);
+                    throw error;
+                }
+                const took = Date.now() - startedAt;
+                if (took > 2000) ovoDbLog('save-slow', record.remarkName || record.name || id, `${took}ms，${(record.history || []).length} 条`);
             } while (state.requested);
             window.ChatTokenStats?.changed(id, table === dexieDB.groups ? 'group' : 'private');
             window.StorageSaveHealth.success((table === dexieDB.groups ? 'group:' : 'private:') + id);

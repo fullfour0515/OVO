@@ -189,6 +189,25 @@ function setupStorageAnalysisScreen() {
     const updateSaveStatus = () => { if (saveError) saveError.hidden = !window.StorageSaveHealth?.hasFailures(); };
     window.addEventListener('ovo-storage-save-health', updateSaveStatus);
     updateSaveStatus();
+    // 最近的存盘记录：哪次慢、卡住重开、失败时报的什么错（数据在 localStorage 的 ovo_db_guard_log_v1）
+    const dbLogBox = document.createElement('details');
+    dbLogBox.id = 'storage-db-log';
+    dbLogBox.style.cssText = 'margin-top:10px;font-size:12px;color:#555;';
+    dbLogBox.innerHTML = '<summary style="cursor:pointer;font-weight:600;">最近的存盘记录</summary><div class="storage-db-log-list" style="margin-top:6px;line-height:1.6;white-space:pre-wrap;word-break:break-all;"></div>';
+    const dbLogNames = { 'save-slow': '存得慢', 'save-failed': '没存上', slow: '写得慢', stuck: '卡住了', reopen: '重开数据库', recovered: '重开后存上了', 'retry-failed': '重开后还是失败', 'reopen-failed': '重开数据库失败' };
+    const renderDbLog = () => {
+        let list = [];
+        try { list = JSON.parse(localStorage.getItem('ovo_db_guard_log_v1') || '[]'); } catch (_) { list = []; }
+        const box = dbLogBox.querySelector('.storage-db-log-list');
+        const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        box.innerHTML = list.length
+            ? list.slice(-20).reverse().map(item => `${esc(new Date(item.at).toLocaleString())}　${esc(dbLogNames[item.event] || item.event)}　${esc(item.label)}　${esc(item.extra)}${item.visible === 'hidden' ? '　（当时在后台）' : ''}`).join('\n')
+            : '还没有记录。存得慢（超过 2 秒）、卡住或失败时会记在这里。';
+    };
+    if (saveStatus) saveStatus.after(dbLogBox);
+    renderDbLog();
+    dbLogBox.addEventListener('toggle', renderDbLog);
+    window.addEventListener('ovo-storage-save-health', renderDbLog);
     saveRetry?.addEventListener('click', async () => {
         saveRetry.disabled = true;
         try {
