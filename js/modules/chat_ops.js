@@ -330,7 +330,9 @@ function startDebugEdit(messageId) {
         
         newDeleteBtn.addEventListener('click', async () => {
             if (confirm('【调试模式】确定要永久删除这条消息吗？')) {
+                const turnSnapshots = captureTurnsBeforeDelete(chat, new Set([messageId]));
                 chat.history = chat.history.filter(m => m.id !== messageId);
+                keepTurnsAfterDelete(chat, turnSnapshots);
                 
                 if (currentChatType === 'private') {
                     recalculateChatStatus(chat);
@@ -958,6 +960,35 @@ async function generateCapture() {
     }
 }
 
+// 删掉他某一轮里的几个气泡（不是整轮删光）也算改了这一轮：删之前把这一轮原样存进翻页器，删完的成为新的一版
+function captureTurnsBeforeDelete(chat, ids) {
+    const pager = window.OvoRerollPager;
+    if (!pager?.captureForEdit) return [];
+    const seen = new Set();
+    const snapshots = [];
+    for (const id of ids) {
+        const message = chat.history.find(m => m.id === id);
+        if (!message || message.role !== 'assistant' || message.isThinking) continue;
+        const snapshot = pager.captureForEdit(chat, id);
+        if (!snapshot || seen.has(snapshot.anchorId) || ids.has(snapshot.anchorId)) continue;
+        seen.add(snapshot.anchorId);
+        snapshots.push(snapshot);
+    }
+    return snapshots;
+}
+
+function keepTurnsAfterDelete(chat, snapshots) {
+    for (const snapshot of snapshots) {
+        const history = chat.history;
+        const a = history.findIndex(m => m && m.id === snapshot.anchorId);
+        if (a === -1) continue;
+        let end = a + 1;
+        while (end < history.length && !(history[end].role === 'user' || (history[end].isNodeBoundary && history[end].nodeAction === 'start'))) end++;
+        const stillHasReply = history.slice(a + 1, end).some(m => m.role === 'assistant' && !m.isThinking);
+        if (stillHasReply) window.OvoRerollPager.keepOriginalOnEdit(chat, snapshot);
+    }
+}
+
 async function deleteSelectedMessages() {
     if (selectedMessageIds.size === 0) return;
     const deletedCount = selectedMessageIds.size;
@@ -1010,7 +1041,9 @@ async function deleteSelectedMessages() {
         }
     }
 
+    const turnSnapshots = captureTurnsBeforeDelete(chat, idsToDelete);
     chat.history = chat.history.filter(m => !idsToDelete.has(m.id));
+    keepTurnsAfterDelete(chat, turnSnapshots);
 
     if (currentChatType === 'private') {
         recalculateChatStatus(chat);
