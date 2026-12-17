@@ -454,7 +454,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         }
         return wrapper;
     }
-    // 主动消息唤醒了但他选择不发：灰色通知，点开看他当时的思考（只显示，不进上下文）
+    // 主动消息唤醒了但他选择不发：灰色通知，点开看他当时的思考（思考只给她看，不进上下文）
     if (message.isProactiveSkip) {
         wrapper.className = 'message-wrapper system-notification proactive-skip-notice';
         const box = document.createElement('div');

@@ -339,7 +339,7 @@
         }
     }
 
-    // 「几点几分唤醒，他选择了不发」：只给她看，不进他的上下文
+    // 「几点几分唤醒，他选择了不发」：她看到这条通知；他下一轮也看到这条记录，但看不到当时的 thinking
     function skipNotice(chat, skip) {
         const at = Number(skip.at) || Date.now();
         const d = new Date(at), now = new Date();
@@ -348,11 +348,14 @@
         const when = sameDay ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
         const name = (chat && (chat.realName || chat.name)) || '他';
         const text = `${when} 触发唤醒，${name}选择了不发`;
+        const stamp = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hm}`;
+        // content 给聊天窗口画通知；parts 是发给他的那句（不带 thinking）
+        const forHim = `[system: ${stamp} 主动消息唤醒了你一次，你选择了不发]`;
         return {
             id: `proskip_${skip.id}`, role: 'system', type: 'proactive_skip', timestamp: at,
-            content: `[system-display:${text}]`, parts: [{ type: 'text', text: `[system-display:${text}]` }],
+            content: `[system-display:${text}]`, parts: [{ type: 'text', text: forHim }],
             proactiveSkipText: text, proactiveThinking: String(skip.thinking || '').replace(/<\/?(thinking|think)>/gi, '').trim(),
-            isProactiveSkip: true, isContextDisabled: true, excludeFromContext: true, proactiveItemId: skip.id
+            isProactiveSkip: true, proactiveItemId: skip.id
         };
     }
 
