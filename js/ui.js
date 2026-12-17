@@ -433,16 +433,13 @@ function setupHomeScreen() {
                 <a href="#" class="app-icon" data-target="tutorial-screen"><img src="${getIcon('tutorial-screen')}" alt="Tutorial" class="icon-img"><span class="app-name">${getName('tutorial-screen')}</span></a>
                 <div class="heart-photo-widget"></div>
                 <a href="#" class="app-icon" data-target="music-screen"><img src="${getIcon('music-screen')}" alt="音乐" class="icon-img"><span class="app-name">${getName('music-screen')}</span></a>
-                <a href="#" class="app-icon" data-target="theater-screen"><img src="${getIcon('theater-screen')}" alt="小剧场" class="icon-img"><span class="app-name">${getName('theater-screen')}</span></a>
+                <a href="#" class="app-icon" data-action="biekan-app"><img src="${getIcon('biekan-app')}" alt="MCP" class="icon-img"><span class="app-name">${getName('biekan-app')}</span></a>
             </div>
         </div>
 
         <div class="home-screen-page">
              <div class="app-grid">
-                <a href="#" class="app-icon" data-action="biekan-app">
-                    <img src="${getIcon('biekan-app')}" alt="MCP" class="icon-img">
-                    <span class="app-name">${getName('biekan-app')}</span>
-                </a>
+                <a href="#" class="app-icon" data-target="theater-screen"><img src="${getIcon('theater-screen')}" alt="小剧场" class="icon-img"><span class="app-name">${getName('theater-screen')}</span></a>
              </div>
         </div>
 
