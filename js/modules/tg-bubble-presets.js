@@ -1,0 +1,344 @@
+// TG 风格气泡预设：六套，第一次打开时放进「气泡 CSS 预设」列表，之后跟自己的预设一样用。
+(function () {
+    const SEED_KEY = 'ovo_tg_bubble_presets_v1';
+
+    // 小图案：心、星、点、圈，自己画的
+    const PATTERN = (stroke) => "url(\"data:image/svg+xml," + encodeURIComponent(
+        `<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160' fill='none' stroke='${stroke}' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>` +
+        `<path d='M30 38c-6-6-14-1-10 6l10 10 10-10c4-7-4-12-10-6z'/>` +
+        `<path d='M118 22l3 7 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'/>` +
+        `<circle cx='86' cy='86' r='7'/>` +
+        `<path d='M24 118c8-8 18 8 26 0'/>` +
+        `<path d='M128 112c-5-5-11 0-8 5l8 8 8-8c3-5-3-10-8-5z'/>` +
+        `<path d='M70 140l2 4 4 1-3 3 1 4-4-2-4 2 1-4-3-3 4-1z'/>` +
+        `<circle cx='140' cy='64' r='2'/><circle cx='52' cy='80' r='2'/><circle cx='100' cy='150' r='2'/>` +
+        `</svg>`) + "\")";
+
+    // 语音条的波形（遮罩用）
+    const WAVE = "url(\"data:image/svg+xml," + encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='20'>" +
+        [6, 10, 14, 8, 16, 12, 18, 10, 6, 12, 16, 9, 13, 18, 11, 7, 14, 10, 16, 8, 12, 6, 10, 14]
+            .map((h, i) => `<rect x='${i * 4}' y='${(20 - h) / 2}' width='2' height='${h}' rx='1'/>`).join('') +
+        "</svg>") + "\")";
+
+    const THEMES = [
+        {
+            name: 'TG·夜蓝', desc: '深蓝夜间',
+            bg: '#17212b', bgImg: 'linear-gradient(160deg,#1b2836,#111a23)', pattern: 'rgba(120,160,200,0.09)',
+            head: 'rgba(33,47,63,0.96)', headFg: '#fff', sub: '#7d8fa3', accent: '#6ab3f3',
+            out: '#3a6894', outFg: '#fff', outMeta: '#a9d0f5',
+            inn: '#253547', innFg: '#fff', inMeta: '#7d8fa3',
+            bar: 'rgba(23,33,43,0.98)', field: '#242f3d', fieldFg: '#fff', icon: '#7d8fa3',
+            pill: 'rgba(0,0,0,0.32)', pillFg: '#e8eef4', line: 'rgba(255,255,255,0.10)', shadow: 'none', blur: '0px', dark: true
+        },
+        {
+            name: 'TG·粉紫奶油', desc: '粉紫到奶油黄的渐变',
+            bg: '#e7b6dd', bgImg: 'linear-gradient(200deg,#d9a0e6 0%,#e9a9cf 45%,#f1dca6 100%)', pattern: 'rgba(150,80,140,0.13)',
+            head: 'rgba(246,226,238,0.94)', headFg: '#222', sub: '#8b8b8b', accent: '#9b6ad0',
+            out: '#f5dcfa', outFg: '#222', outMeta: '#9c7bb8',
+            inn: '#ffffff', innFg: '#222', inMeta: '#a0a0a0',
+            bar: 'rgba(250,244,236,0.96)', field: '#ffffff', fieldFg: '#222', icon: '#9a9a9a',
+            pill: 'rgba(120,60,120,0.22)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 1px rgba(80,30,80,0.10)', blur: '0px'
+        },
+        {
+            name: 'TG·橘子汽水', desc: '橘色渐变',
+            bg: '#f2b077', bgImg: 'linear-gradient(200deg,#f6c98a 0%,#f3a874 55%,#ee9a63 100%)', pattern: 'rgba(170,80,20,0.14)',
+            head: 'rgba(250,228,206,0.94)', headFg: '#222', sub: '#8b8b8b', accent: '#d2564a',
+            out: '#fcf4c8', outFg: '#222', outMeta: '#c4574a',
+            inn: '#ffffff', innFg: '#222', inMeta: '#a0a0a0',
+            bar: 'rgba(252,243,233,0.96)', field: '#ffffff', fieldFg: '#222', icon: '#9a9a9a',
+            pill: 'rgba(150,70,20,0.24)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 1px rgba(120,50,0,0.12)', blur: '0px'
+        },
+        {
+            name: 'TG·粉蓝汽水', desc: '粉色到浅蓝的渐变',
+            bg: '#d8d4e6', bgImg: 'linear-gradient(200deg,#f6cad8 0%,#dfd6ea 45%,#a8dfe4 100%)', pattern: 'rgba(60,140,150,0.13)',
+            head: 'rgba(250,245,248,0.94)', headFg: '#222', sub: '#8b8b8b', accent: '#e07fbf',
+            out: '#e3f7f7', outFg: '#222', outMeta: '#8fb4b8',
+            inn: '#ffffff', innFg: '#222', inMeta: '#a0a0a0',
+            bar: 'rgba(250,250,252,0.96)', field: '#ffffff', fieldFg: '#222', icon: '#9a9a9a',
+            pill: 'rgba(60,90,120,0.20)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 1px rgba(40,60,90,0.10)', blur: '0px'
+        },
+        {
+            name: 'TG·烟灰', desc: '灰色半透明，配深色照片壁纸',
+            bg: '#3a3a3c', bgImg: 'linear-gradient(170deg,#4a4a4d,#252527)', pattern: 'rgba(255,255,255,0.06)',
+            head: 'rgba(236,236,238,0.92)', headFg: '#222', sub: '#8b8b8b', accent: '#222',
+            out: 'rgba(98,98,100,0.82)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.75)',
+            inn: 'rgba(255,255,255,0.96)', innFg: '#222', inMeta: '#9a9a9a',
+            bar: 'rgba(236,236,238,0.92)', field: '#ffffff', fieldFg: '#222', icon: '#8e8e93',
+            pill: 'rgba(48,48,52,0.62)', pillFg: '#fff', line: 'rgba(0,0,0,0.10)', shadow: '0 1px 2px rgba(0,0,0,0.18)', blur: '12px'
+        },
+        {
+            name: 'TG·百合粉', desc: '粉色气泡，配照片壁纸',
+            bg: '#c9b8c0', bgImg: 'linear-gradient(170deg,#efe3e8,#bfb0b8)', pattern: 'rgba(140,80,110,0.10)',
+            head: 'rgba(236,236,238,0.92)', headFg: '#222', sub: '#8b8b8b', accent: '#222',
+            out: 'rgba(237,212,226,0.96)', outFg: '#222', outMeta: '#9a8590',
+            inn: 'rgba(255,255,255,0.97)', innFg: '#222', inMeta: '#9a9a9a',
+            bar: 'rgba(244,242,243,0.94)', field: '#ffffff', fieldFg: '#222', icon: '#8e8e93',
+            pill: 'rgba(0,0,0,0.30)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 2px rgba(0,0,0,0.15)', blur: '8px'
+        }
+    ];
+
+    // 卡片类消息：除了文字气泡以外，要跟着换颜色的
+    const CARDS = ['.transfer-card', '.location-card', '.gift-card', '.pv-card', '.receipt-bubble', '.forum-share-card', '.theater-share-card-bubble', '.pomodoro-record-card', '.family-card-bubble'];
+    const both = (side, list) => list.map(c => `#chat-room-screen .message-wrapper.${side} ${c}`).join(',\n');
+
+    function buildCss(t) {
+        const S = '#chat-room-screen';
+        return `/* ${t.name} · OVO 自带 TG 风格（${t.desc}） */
+${S} {
+  --tg-out: ${t.out}; --tg-out-fg: ${t.outFg}; --tg-out-meta: ${t.outMeta};
+  --tg-in: ${t.inn}; --tg-in-fg: ${t.innFg}; --tg-in-meta: ${t.inMeta};
+  --tg-accent: ${t.accent}; --tg-line: ${t.line}; --tg-shadow: ${t.shadow}; --tg-blur: ${t.blur};
+  --tg-pill: ${t.pill}; --tg-pill-fg: ${t.pillFg};
+  background-color: ${t.bg};
+}
+/* 没设聊天壁纸时用自带底色；设了壁纸就用壁纸 */
+${S}[style*="background-image: none"], ${S}:not([style*="background-image"]) {
+  background: ${PATTERN(t.pattern)}, ${t.bgImg} !important;
+  background-size: 160px 160px, cover !important;
+  background-attachment: scroll !important;
+}
+${S} > main.content, ${S} .message-area { background: transparent !important; }
+
+/* 顶栏 */
+${S} > .app-header {
+  background: ${t.head} !important; color: ${t.headFg} !important;
+  border-bottom: 0.5px solid var(--tg-line) !important; box-shadow: none !important;
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+}
+${S} > .app-header .title, ${S} > .app-header h1 { color: ${t.headFg} !important; }
+${S} > .app-header .subtitle, ${S} > .app-header .subtitle span { color: ${t.sub} !important; }
+${S} > .app-header .back-btn, ${S} > .app-header .action-btn { color: ${t.accent} !important; }
+
+/* 文字气泡 */
+${S} .message-bubble.sent, ${S} .message-wrapper.sent .message-bubble {
+  background: var(--tg-out) !important; color: var(--tg-out-fg) !important;
+}
+${S} .message-bubble.received, ${S} .message-wrapper.received .message-bubble {
+  background: var(--tg-in) !important; color: var(--tg-in-fg) !important;
+}
+${S} .message-bubble {
+  border-radius: 17px !important; padding: 7px 12px !important;
+  box-shadow: var(--tg-shadow) !important;
+  -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
+  line-height: 1.38;
+}
+${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 4px !important; }
+${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 4px !important; }
+${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: 6px !important; }
+${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: 6px !important; }
+${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { color: inherit !important; }
+
+/* 小尾巴：同一边连着发的，只有最后一条带 */
+${S} .message-wrapper.sent .message-bubble::before,
+${S} .message-wrapper.received .message-bubble::before {
+  content: ''; position: absolute; bottom: 0; width: 9px; height: 16px; pointer-events: none;
+}
+${S} .message-wrapper.sent .message-bubble::before {
+  right: -8px; background: var(--tg-out);
+  -webkit-mask: radial-gradient(17px 16px at 100% 0, #0000 98%, #000 100%); mask: radial-gradient(17px 16px at 100% 0, #0000 98%, #000 100%);
+}
+${S} .message-wrapper.received .message-bubble::before {
+  left: -8px; background: var(--tg-in);
+  -webkit-mask: radial-gradient(17px 16px at 0 0, #0000 98%, #000 100%); mask: radial-gradient(17px 16px at 0 0, #0000 98%, #000 100%);
+}
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble::before,
+${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble::before { display: none; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble { border-bottom-right-radius: 6px !important; }
+${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble { border-bottom-left-radius: 6px !important; }
+
+/* 时间放进气泡右下角（聊天设置里开了显示时间才有） */
+${S}.show-timestamp .message-bubble .message-time {
+  position: relative !important; left: auto !important; right: auto !important; bottom: -4px !important;
+  float: right; margin: 6px -3px 0 10px !important; display: inline-block !important;
+  font-size: 11px !important; line-height: 1 !important;
+}
+${S}.show-timestamp .message-wrapper.sent .message-bubble .message-time { color: var(--tg-out-meta) !important; }
+${S}.show-timestamp .message-wrapper.received .message-bubble .message-time { color: var(--tg-in-meta) !important; }
+${S}.show-timestamp .message-wrapper.sent .message-bubble .message-time::after { content: ' ✓✓'; letter-spacing: -3px; margin-left: 1px; }
+
+/* 卡片、语音条、照片的时间：盖在右下角 */
+${S}.show-timestamp .voice-bubble .message-time,
+${CARDS.map(c => `${S}.show-timestamp ${c} .message-time`).join(',\n')} {
+  position: absolute !important; left: auto !important; right: 10px !important; bottom: 6px !important; margin: 0 !important;
+  font-size: 10px !important; z-index: 5;
+}
+${S}.show-timestamp .message-wrapper.sent .voice-bubble .message-time,
+${CARDS.map(c => `${S}.show-timestamp .message-wrapper.sent ${c} .message-time`).join(',\n')} { color: var(--tg-out-meta) !important; }
+${S}.show-timestamp .message-wrapper.received .voice-bubble .message-time,
+${CARDS.map(c => `${S}.show-timestamp .message-wrapper.received ${c} .message-time`).join(',\n')} { color: var(--tg-in-meta) !important; }
+${S}.show-timestamp .message-wrapper.sent .pv-card .message-time, ${S}.show-timestamp .message-wrapper.received .pv-card .message-time { color: #fff !important; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+
+/* 引用：放进气泡顶上 */
+${S} .message-wrapper:has(.quoted-message) { margin-bottom: 12px !important; }
+${S} .message-wrapper:has(.quoted-message) .translation-text { margin-top: 0 !important; }
+${S} .message-bubble .quoted-message {
+  position: static !important; display: block !important; height: auto !important; line-height: 1.3 !important; color: inherit !important;
+  min-width: 0 !important; max-width: none !important; text-align: left !important;
+  background: color-mix(in srgb, var(--tg-accent) 13%, transparent) !important;
+  border: 0 !important; border-left: 3px solid var(--tg-accent) !important;
+  border-radius: 6px !important; padding: 4px 8px !important; margin: 2px 0 5px !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+${S} .message-wrapper.sent .message-bubble .quoted-message {
+  background: color-mix(in srgb, var(--tg-out-meta) 18%, transparent) !important; border-left-color: var(--tg-out-meta) !important;
+}
+${S} .quoted-message .quoted-sender { display: block !important; color: var(--tg-accent) !important; font-weight: 600 !important; font-size: 12.5px !important; margin: 0 !important; }
+${S} .message-wrapper.sent .quoted-message .quoted-sender { color: var(--tg-out-meta) !important; }
+${S} .quoted-message .quoted-text {
+  display: block !important; margin: 0 !important; font-size: 13px !important; color: inherit !important; opacity: .85;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; max-width: 220px;
+}
+
+/* 语音条：圆形播放键 + 波形 + 时长 */
+${S} .message-wrapper.sent .voice-bubble { background: var(--tg-out) !important; color: var(--tg-out-fg) !important; --tg-btn: var(--tg-out-meta); --tg-wave: var(--tg-out-meta); }
+${S} .message-wrapper.received .voice-bubble { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; --tg-btn: var(--tg-accent); --tg-wave: var(--tg-accent); }
+${S} .voice-bubble {
+  flex-direction: row !important; justify-content: flex-start !important; gap: 0;
+  min-width: 190px !important; max-width: 240px !important; padding: 7px 12px 16px 8px !important;
+  border-radius: 17px !important; box-shadow: var(--tg-shadow) !important;
+  -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
+}
+${S} .message-wrapper.sent .voice-bubble { border-bottom-right-radius: 4px !important; }
+${S} .message-wrapper.received .voice-bubble { border-bottom-left-radius: 4px !important; }
+${S} .voice-bubble .play-icon, ${S} .voice-bubble .pause-icon {
+  width: 38px !important; height: 38px !important; padding: 10px; box-sizing: border-box;
+  border-radius: 50%; background: var(--tg-btn); color: ${t.dark ? '#fff' : '#fff'}; transform: none !important; flex-shrink: 0;
+}
+${S} .message-wrapper.sent .voice-bubble .play-icon, ${S} .message-wrapper.sent .voice-bubble .pause-icon { color: var(--tg-out); }
+${S} .voice-bubble .play-icon { padding-left: 12px; }
+${S} .voice-bubble::after {
+  content: ''; flex: 1; height: 20px; margin: 0 0 0 10px; min-width: 70px;
+  background: var(--tg-wave); opacity: .85;
+  -webkit-mask: ${WAVE} left center / auto 20px repeat-x; mask: ${WAVE} left center / auto 20px repeat-x;
+}
+${S} .voice-bubble .duration {
+  position: absolute; left: 56px; bottom: 4px; margin: 0 !important; font-size: 11px !important; opacity: .75;
+}
+${S} .voice-transcript, ${S} .gift-card-description {
+  border-radius: 14px !important; box-shadow: var(--tg-shadow) !important; font-size: 14px !important;
+  -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
+}
+${S} .message-wrapper.sent .voice-transcript, ${S} .message-wrapper.sent .gift-card-description { background: var(--tg-out) !important; color: var(--tg-out-fg) !important; }
+${S} .message-wrapper.received .voice-transcript, ${S} .message-wrapper.received .gift-card-description { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; }
+
+/* 卡片统一：跟气泡一个颜色、一个圆角 */
+${both('sent', CARDS)} {
+  background: var(--tg-out) !important; color: var(--tg-out-fg) !important; --tg-card-meta: var(--tg-out-meta); --tg-card-fg: var(--tg-out-fg); --tg-card-btn: var(--tg-out-meta);
+}
+${both('received', CARDS)} {
+  background: var(--tg-in) !important; color: var(--tg-in-fg) !important; --tg-card-meta: var(--tg-in-meta); --tg-card-fg: var(--tg-in-fg); --tg-card-btn: var(--tg-accent);
+}
+${CARDS.map(c => `${S} ${c}`).join(', ')} {
+  border: 0 !important; border-radius: 17px !important; box-shadow: var(--tg-shadow) !important;
+  -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
+}
+${CARDS.map(c => `${S} .message-wrapper.sent ${c}`).join(', ')} { border-bottom-right-radius: 4px !important; }
+${CARDS.map(c => `${S} .message-wrapper.received ${c}`).join(', ')} { border-bottom-left-radius: 4px !important; }
+
+/* 转账 / 定位 */
+${S} .transfer-card::after, ${S} .location-card::after { display: none !important; }
+${S} .transfer-card, ${S} .location-card { height: auto !important; min-height: 0 !important; width: 210px !important; }
+${S} .transfer-content, ${S} .location-content { padding: 11px 13px 10px !important; gap: 2px; }
+${S} .transfer-title, ${S} .location-title { color: var(--tg-card-meta) !important; font-size: 12px !important; margin: 0 !important; }
+${S} .transfer-title::before {
+  content: '¥' !important; width: 18px !important; height: 18px !important; border-radius: 50% !important;
+  background: var(--tg-card-btn) !important; color: ${t.dark ? '#fff' : '#fff'} !important; font-size: 11px !important;
+}
+${S} .location-title::before { width: 18px !important; height: 18px !important; border-radius: 50% !important; background-color: var(--tg-card-btn) !important; }
+${S} .transfer-amount, ${S} .location-place { color: var(--tg-card-fg) !important; margin-top: 4px !important; }
+${S} .transfer-remark, ${S} .location-distance { color: var(--tg-card-meta) !important; }
+${S} .transfer-status, ${S} .location-status {
+  background: color-mix(in srgb, var(--tg-card-btn) 16%, transparent) !important; color: var(--tg-card-btn) !important;
+  border-radius: 9px !important; padding: 6px 0 !important; font-size: 12px !important; font-weight: 600 !important; margin-top: 8px !important;
+}
+${S} .transfer-card .overlay, ${S} .location-card .overlay { background: transparent !important; }
+
+/* 礼物 */
+${S} .gift-card { padding: 10px 12px !important; width: 220px !important; }
+${S} .gift-card-icon { width: 44px !important; height: 44px !important; border-radius: 12px; margin-right: 12px !important; }
+${S} .gift-card-text { color: var(--tg-card-fg) !important; font-family: inherit !important; font-size: 15px !important; font-weight: 600 !important; }
+${S} .gift-card-received-stamp { color: var(--tg-card-btn) !important; border-color: var(--tg-card-btn) !important; font-family: inherit !important; font-size: 12px !important; }
+
+/* 照片/视频 */
+${S} .pv-card { padding: 0 !important; overflow: hidden !important; }
+${S} .message-wrapper.sent .pv-card-content { background: var(--tg-out) !important; color: var(--tg-out-fg) !important; }
+${S} .message-wrapper.received .pv-card-content { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; }
+
+/* 小票 */
+${S} .receipt-bubble .receipt-header, ${S} .receipt-bubble .receipt-items, ${S} .receipt-bubble .receipt-total-section,
+${S} .receipt-bubble .receipt-footer { background: transparent !important; border-color: var(--tg-line) !important; }
+${S} .receipt-bubble, ${S} .receipt-bubble * { color: inherit; }
+${S} .receipt-bubble .receipt-id, ${S} .receipt-bubble .receipt-delivery-info, ${S} .receipt-bubble .receipt-item-qty { color: var(--tg-card-meta) !important; }
+${S} .receipt-bubble .receipt-total-price, ${S} .receipt-bubble .receipt-brand { color: var(--tg-card-fg) !important; }
+${S} .receipt-bubble .receipt-total-section { border-top: 1px solid var(--tg-line) !important; }
+${S} .receipt-bubble .receipt-dots { border-color: var(--tg-line) !important; }
+${S} .receipt-bubble::before, ${S} .receipt-bubble::after { display: none !important; }
+${S} .receipt-action-btn { background: color-mix(in srgb, var(--tg-card-btn) 16%, transparent) !important; color: var(--tg-card-btn) !important; border: 0 !important; border-radius: 9px !important; }
+
+/* 论坛 / 小剧场 / 专注 分享卡里的小字 */
+${S} .forum-share-card *, ${S} .theater-share-card-bubble *, ${S} .pomodoro-record-card * { border-color: var(--tg-line) !important; }
+${S} .forum-share-title, ${S} .theater-share-title { color: var(--tg-card-fg) !important; }
+${S} .forum-share-summary, ${S} .theater-share-preview, ${S} .theater-share-time, ${S} .theater-share-char, ${S} .pomodoro-record-body { color: var(--tg-card-meta) !important; }
+
+/* 日期、系统提示：半透明小药丸 */
+${S} .system-notification-bubble, ${S} .time-divider .system-notification-bubble {
+  background: var(--tg-pill) !important; color: var(--tg-pill-fg) !important;
+  border-radius: 12px !important; padding: 3px 10px !important; font-size: 12.5px !important; font-weight: 500 !important;
+  border: 0 !important; box-shadow: none !important;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+${S} .proactive-skip-thinking { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; border-radius: 12px !important; }
+
+/* 底部输入栏 */
+${S} .chat-input-wrapper, ${S} .message-input-area {
+  background: ${t.bar} !important; border-top: 0 !important; box-shadow: none !important;
+}
+${S} .chat-input-wrapper { border-top: 0.5px solid var(--tg-line) !important; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+${S} .message-input-area .input-wrapper {
+  background: ${t.field} !important; border-radius: 20px !important; border: ${t.dark ? '0' : '0.5px solid rgba(0,0,0,0.10)'} !important;
+}
+${S} #message-input { color: ${t.fieldFg} !important; background: transparent !important; }
+${S} #message-input::placeholder { color: ${t.icon} !important; }
+${S} .message-input-area .icon-btn { color: ${t.icon} !important; }
+${S} .message-input-area .icon-btn.circle-bg { background: transparent !important; }
+${S} #get-reply-btn circle { fill: ${t.dark ? '#2b5278' : 'transparent'}; }
+${S} #get-reply-btn g { fill: ${t.dark ? '#fff' : t.icon}; }
+${S} .typing-indicator { color: ${t.sub} !important; }
+${t.dark ? `
+/* 夜间：展开面板和回复条也换深色 */
+${S} #chat-expansion-panel { background: #17212b !important; }
+${S} #chat-expansion-panel .expansion-item-name { color: #c7d0d9 !important; }
+${S} #chat-expansion-panel .expansion-item-icon { background: #242f3d !important; color: #6ab3f3 !important; }
+${S} #reply-preview-bar { background: #17212b !important; color: #fff !important; }
+${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
+` : ''}`;
+    }
+
+    function presets() {
+        return THEMES.map(t => ({ name: t.name, css: buildCss(t) }));
+    }
+
+    // 第一次：把六套放进预设列表（已经有同名的就不动）。删掉的不会再自己冒出来。
+    // 第一次打开时把六套放进「气泡 CSS 预设」列表；只存预设这一项，存成功才记下，删掉的不会再回来
+    async function seed() {
+        try {
+            if (typeof db === 'undefined' || !db) return false;
+            if (localStorage.getItem(SEED_KEY)) return false;
+            if (!Array.isArray(db.bubbleCssPresets)) db.bubbleCssPresets = [];
+            let added = 0;
+            presets().forEach(p => {
+                if (!db.bubbleCssPresets.some(x => x && x.name === p.name)) { db.bubbleCssPresets.push(p); added++; }
+            });
+            if (!added) { localStorage.setItem(SEED_KEY, String(Date.now())); return 0; }
+            const ok = typeof saveGlobalSettings === 'function' ? await saveGlobalSettings(['bubbleCssPresets']) : false;
+            if (ok) localStorage.setItem(SEED_KEY, String(Date.now()));
+            return ok ? added : false;
+        } catch (e) {
+            console.warn('[TG 预设] 放进列表失败', e);
+            return false;
+        }
+    }
+
+    window.OvoTgBubblePresets = { THEMES, buildCss, presets, seed };
+})();
