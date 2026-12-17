@@ -90,7 +90,13 @@
 /* 雾蓝：双勾是蓝的；发出去的卡片按钮用蓝色，免得白底白字 */
 ${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #2b98c5; }
 ${S} .message-wrapper.sent .transfer-card, ${S} .message-wrapper.sent .location-card, ${S} .message-wrapper.sent .gift-card,
-${S} .message-wrapper.sent .receipt-bubble { --tg-card-btn: #4a78c8; }`
+${S} .message-wrapper.sent .receipt-bubble { --tg-card-btn: #4a78c8; }
+/* 头像：自己这边不显示；对方只在一组的最后一条旁边显示，贴着底边 */
+${S} .message-wrapper.sent .message-bubble-row > .message-info { display: none !important; }
+${S} .message-wrapper.received .message-bubble-row { align-items: flex-end !important; }
+${S} .message-wrapper.received .message-bubble-row > .message-info { align-self: flex-end !important; }
+${S} .message-wrapper.received .message-avatar { width: 44px !important; height: 44px !important; border-radius: 50% !important; }
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble-row > .message-info { visibility: hidden !important; }`
         }
     ];
 
