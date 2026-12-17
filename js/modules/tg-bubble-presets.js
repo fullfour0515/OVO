@@ -80,6 +80,10 @@
 
     // 卡片类消息：除了文字气泡以外，要跟着换颜色的
     const CARDS = ['.transfer-card', '.location-card', '.gift-card', '.pv-card', '.receipt-bubble', '.forum-share-card', '.theater-share-card-bubble', '.pomodoro-record-card', '.family-card-bubble'];
+    // 尾巴形状：贴着气泡那条边往下，弯到外侧尖角，底边平的
+    const svgUri = d => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 14" preserveAspectRatio="none"><path d="${d}" fill="#000"/></svg>`);
+    const TAIL_R = svgUri('M0 0C0 6.2 1.6 10.6 7 12.6C7.9 12.9 7.8 14 6.8 14H0Z');
+    const TAIL_L = svgUri('M8 0C8 6.2 6.4 10.6 1 12.6C0.1 12.9 0.2 14 1.2 14H8Z');
     const both = (side, list) => list.map(c => `#chat-room-screen .message-wrapper.${side} ${c}`).join(',\n');
 
     function buildCss(t) {
@@ -90,6 +94,7 @@ ${S} {
   --tg-in: ${t.inn}; --tg-in-fg: ${t.innFg}; --tg-in-meta: ${t.inMeta};
   --tg-accent: ${t.accent}; --tg-line: ${t.line}; --tg-shadow: ${t.shadow}; --tg-blur: ${t.blur};
   --tg-pill: ${t.pill}; --tg-pill-fg: ${t.pillFg};
+  --tg-r: 17px; --tg-r-s: 6px;
   background-color: ${t.bg};
 }
 /* 没设聊天壁纸时用自带底色；设了壁纸就用壁纸 */
@@ -118,34 +123,35 @@ ${S} .message-bubble.received, ${S} .message-wrapper.received .message-bubble {
   background: var(--tg-in) !important; color: var(--tg-in-fg) !important;
 }
 ${S} .message-bubble {
-  border-radius: 17px !important; padding: 7px 12px !important;
+  border-radius: var(--tg-r) !important; padding: 7px 12px !important;
   box-shadow: var(--tg-shadow) !important;
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
   line-height: 1.38;
 }
-${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 4px !important; }
-${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 4px !important; }
-${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: 6px !important; }
-${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: 6px !important; }
+${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 0 !important; }
+${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 0 !important; }
+${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-s) !important; }
+${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-s) !important; }
 ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { color: inherit !important; }
 
-/* 小尾巴：同一边连着发的，只有最后一条带 */
+/* 小尾巴：同一边连着发的，只有最后一条带；尾巴那一角是直角，尾巴从角上弯出去 */
 ${S} .message-wrapper.sent .message-bubble::before,
 ${S} .message-wrapper.received .message-bubble::before {
-  content: ''; position: absolute; bottom: 0; width: 9px; height: 16px; pointer-events: none;
+  content: ''; position: absolute; bottom: 0; width: 8px; height: 14px; pointer-events: none;
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
 ${S} .message-wrapper.sent .message-bubble::before {
-  right: -8px; background: var(--tg-out);
-  -webkit-mask: radial-gradient(17px 16px at 100% 0, #0000 98%, #000 100%); mask: radial-gradient(17px 16px at 100% 0, #0000 98%, #000 100%);
+  right: -7.5px; background: var(--tg-out);
+  -webkit-mask-image: url("${TAIL_R}"); mask-image: url("${TAIL_R}");
 }
 ${S} .message-wrapper.received .message-bubble::before {
-  left: -8px; background: var(--tg-in);
-  -webkit-mask: radial-gradient(17px 16px at 0 0, #0000 98%, #000 100%); mask: radial-gradient(17px 16px at 0 0, #0000 98%, #000 100%);
+  left: -7.5px; background: var(--tg-in);
+  -webkit-mask-image: url("${TAIL_L}"); mask-image: url("${TAIL_L}");
 }
 ${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble::before,
 ${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble::before { display: none; }
-${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble { border-bottom-right-radius: 6px !important; }
-${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble { border-bottom-left-radius: 6px !important; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble { border-bottom-right-radius: var(--tg-r-s) !important; }
+${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble { border-bottom-left-radius: var(--tg-r-s) !important; }
 
 /* 时间放进气泡右下角（聊天设置里开了显示时间才有） */
 ${S}.show-timestamp .message-bubble .message-time {
@@ -196,7 +202,7 @@ ${S} .message-wrapper.received .voice-bubble { background: var(--tg-in) !importa
 ${S} .voice-bubble {
   flex-direction: row !important; justify-content: flex-start !important; gap: 0;
   min-width: 190px !important; max-width: 240px !important; padding: 7px 12px 16px 8px !important;
-  border-radius: 17px !important; box-shadow: var(--tg-shadow) !important;
+  border-radius: var(--tg-r) !important; box-shadow: var(--tg-shadow) !important;
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
 }
 ${S} .message-wrapper.sent .voice-bubble { border-bottom-right-radius: 4px !important; }
@@ -230,7 +236,7 @@ ${both('received', CARDS)} {
   background: var(--tg-in) !important; color: var(--tg-in-fg) !important; --tg-card-meta: var(--tg-in-meta); --tg-card-fg: var(--tg-in-fg); --tg-card-btn: var(--tg-accent);
 }
 ${CARDS.map(c => `${S} ${c}`).join(', ')} {
-  border: 0 !important; border-radius: 17px !important; box-shadow: var(--tg-shadow) !important;
+  border: 0 !important; border-radius: var(--tg-r) !important; box-shadow: var(--tg-shadow) !important;
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
 }
 ${CARDS.map(c => `${S} .message-wrapper.sent ${c}`).join(', ')} { border-bottom-right-radius: 4px !important; }
@@ -290,10 +296,17 @@ ${S} .system-notification-bubble, ${S} .time-divider .system-notification-bubble
 }
 ${S} .proactive-skip-thinking { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; border-radius: 12px !important; }
 
+/* 间距：同一个人连着发的挨近一点，换人再空开 */
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent),
+${S} .message-wrapper.received:has(+ .message-wrapper.received) { margin-bottom: 4px !important; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.received),
+${S} .message-wrapper.received:has(+ .message-wrapper.sent) { margin-bottom: 10px !important; }
+
 /* 底部输入栏 */
 ${S} .chat-input-wrapper, ${S} .message-input-area {
   background: ${t.bar} !important; border-top: 0 !important; box-shadow: none !important;
 }
+${S} .message-input-area#message-input-default { padding-bottom: 16px !important; }
 ${S} .chat-input-wrapper { border-top: 0.5px solid var(--tg-line) !important; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 ${S} .message-input-area .input-wrapper {
   background: ${t.field} !important; border-radius: 20px !important; border: ${t.dark ? '0' : '0.5px solid rgba(0,0,0,0.10)'} !important;
