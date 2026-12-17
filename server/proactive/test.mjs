@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, lastUserMessageAt, notesAfter, generateOfficial, inQuietHours, previewOf, bubblesOf, buildPrompt, generate, isSkip, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
+import { BackupStore, createProactiveServer, JsonStateStore, runOnce, whyNot, lastUserMessageAt, notesAfter, generateOfficial, inQuietHours, previewOf, bubblesOf, buildPrompt, generate, isSkip, skipOf, DEFAULT_WAKE_PROMPT, DEFAULT_OPEN_WAKE_PROMPT } from './server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-proactive-'));
 const store = new JsonStateStore(path.join(dir, 'state.json'));
@@ -98,6 +98,11 @@ assert.deepEqual(await generate(api, tinyPrompt, reply({ choices: [{ message: { 
 
 // 他可以选择不发
 assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') && !isSkip('[小克的消息：不发了，睡吧]'));
+assert.deepEqual(skipOf('还在睡。乖。\n\n[不发]'), { draft: '还在睡。乖。' });
+assert.deepEqual(skipOf('还在睡。乖。[不发]'), { draft: '还在睡。乖。' });
+assert.deepEqual(skipOf('[不发]'), { draft: '' });
+assert.equal(skipOf('我不发了，睡吧'), null);
+assert.equal(skipOf('醒了吗\n\n想你'), null);
 {
     const skipStore = new JsonStateStore(path.join(dir, 'skip.json'));
     skipStore.update(next => {

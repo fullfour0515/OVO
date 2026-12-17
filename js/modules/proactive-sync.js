@@ -339,6 +339,19 @@
         }
     }
 
+    // 跟服务器 skipOf 同一个规则：有一行是 [不发]，或整段以 [不发] 收尾
+    function skipOf(text) {
+        const raw = String(text || '');
+        const whole = /^\s*[\[【]?\s*不发\s*[\]】]?\s*[。.!！]?\s*$/;
+        if (!raw.trim()) return null;
+        if (whole.test(raw)) return { draft: '' };
+        const lines = raw.split('\n');
+        const tail = /[\[【]\s*不发\s*[\]】]\s*[。.!！]?\s*$/;
+        if (!lines.some(line => line.trim() && whole.test(line)) && !tail.test(raw)) return null;
+        const draft = lines.filter(line => !whole.test(line)).join('\n').replace(tail, '').replace(/\n{3,}/g, '\n\n').trim();
+        return { draft };
+    }
+
     // 「几点几分唤醒，他选择了不发」：她看到这条通知；他下一轮也看到这条记录，但看不到当时的 thinking
     function skipNotice(chat, skip) {
         const at = Number(skip.at) || Date.now();
@@ -392,6 +405,18 @@
                 const item = entry.item;
                 const chat = db.characters.find(c => c.id === item.chatId);
                 if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
+                // 服务器没认出来的「先写一句再 [不发]」：照样当不发，写了的那句放进可点开的思考里
+                const skipped = skipOf(item.text);
+                if (skipped) {
+                    const thinking = [item.thinking, skipped.draft ? `（写了但没发：${skipped.draft}）` : ''].filter(Boolean).join('\n\n');
+                    (chat.history ||= []).push(skipNotice(chat, { id: item.id, at: item.createdAt, thinking }));
+                    if (typeof currentChatId !== 'undefined' && currentChatId === item.chatId && typeof renderMessages === 'function') renderMessages(false, true);
+                    if (typeof saveCharacter === 'function') await saveCharacter(item.chatId);
+                    done.add(item.id);
+                    rememberDone(done);
+                    taken.push(item.id);
+                    continue;
+                }
                 const before = new Set((chat.history || []).map(m => m.id));
                 // 他在主动消息里调过的工具，按 调用→返回(含图)→正文 的顺序先入库，
                 // 用跟在线时一样的工具卡片，之后几轮照常带进上下文，编辑回复时也照常能清掉。

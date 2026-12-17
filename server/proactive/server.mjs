@@ -74,6 +74,17 @@ const SKIP_RULE = '（这次发不发由你决定。不想发——生气了、�
 export function isSkip(text) {
     return /^\s*[\[【]?\s*不发\s*[\]】]?\s*[。.!！]?\s*$/.test(String(text || ''));
 }
+// 他有时先写一句、调完工具再落一个 [不发]：只要有一行是 [不发]，或者整段以 [不发] 收尾，就算这次不发；
+// 前面写的那几句当成「写了没发」留给她看，不推送。没有就返回 null。
+export function skipOf(text) {
+    const raw = String(text || '');
+    if (!raw.trim() || isSkip(raw)) return { draft: '' };
+    const lines = raw.split('\n');
+    const tail = /[\[【]\s*不发\s*[\]】]\s*[。.!！]?\s*$/;
+    if (!lines.some(line => isSkip(line) && line.trim()) && !tail.test(raw)) return null;
+    const draft = lines.filter(line => !isSkip(line)).join('\n').replace(tail, '').replace(/\n{3,}/g, '\n\n').trim();
+    return { draft };
+}
 
 function cleanSettings(value = {}, prev = {}) {
     const number = (v, min, max, fallback) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : fallback;
@@ -488,7 +499,9 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
         const routeInfo = { via, ...(usage ? { cacheRead: usage.cache_read_input_tokens ?? null, cacheCreation: usage.cache_creation_input_tokens ?? null } : {}) };
         const checked = used.length ? { tools: [...new Set(used)] } : {};
         // 他选了不发：不进收件箱、不推送、不算今天的条数，沉默计时从现在重新算
-        if (!text || isSkip(text)) {
+        const skipped = skipOf(text);
+        if (skipped) {
+            if (skipped.draft) thinking = [thinking, `（写了但没发：${skipped.draft}）`].filter(Boolean).join('\n\n');
             const at = Date.now();
             store.update(next => {
                 next.lastSkipAt = at;
