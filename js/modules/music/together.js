@@ -114,7 +114,8 @@
     }
 
     function prompt(character) {
-        if (!activeFor(character)) return idlePrompt(character);
+        // 没在一起听：什么都不给他，免得他主动放歌（她 12/17 说的）
+        if (!activeFor(character)) return '';
         const s = read(), d = lib(), p = P();
         if (!d) return '';
         const me = userName(character);
@@ -173,20 +174,8 @@
         const [, kind, query] = found[found.length - 1];
         const p = P();
         if (!p) return cleaned;
-        if (!activeFor(character)) {
-            // 没在一起听：他放了歌，就算一起听开始了
-            if (!character) return cleaned;
-            if (kind === '切歌') {
-                const t = pick(query);
-                if (!t) { void searchAndPlay(query, character, true); return cleaned; }
-                startSession(character);
-                playTrack(t);
-                pushEvent(character, `${charName(character)}放了：${label(t)}，开始一起听`);
-                return cleaned;
-            }
-            void searchAndPlay(query, character, true);
-            return cleaned;
-        }
+        // 没在一起听：只把标记去掉，不放歌、不开始一起听
+        if (!activeFor(character)) return cleaned;
         if (kind === '搜歌') { void searchAndPlay(query, character); return cleaned; }
         const t = pick(query);
         if (!t) { window.showToast?.(`${charName(character)}想切「${query}」，列表和歌单里没有`); return cleaned; }
