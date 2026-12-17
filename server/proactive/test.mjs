@@ -66,11 +66,14 @@ await runOnce(context, { fetchImpl: fakeFetch });
 store.update(s => { s.lastProactiveAt = Date.now() - 2 * 3600000; });
 assert.equal(whyNot(store.get(), Date.now(), context), '今天已到上限');
 
-// 网页取走收件箱，消息并进快照
+// 网页取走收件箱，消息并进快照；选了不发的记录也一起取走
+store.update(s => { s.skips = [{ id: 'skip-1', chatId: 'c1', at: Date.now(), thinking: '想想' }]; });
 const inbox = await (await call('/inbox')).json();
 assert.equal(inbox.items.length, 2);
-await call('/ack', { ids: inbox.items.map(i => i.id) });
+assert.equal(inbox.skips.length, 1);
+await call('/ack', { ids: [...inbox.items.map(i => i.id), 'skip-1'] });
 assert.equal(store.get().inbox.length, 0);
+assert.equal(store.get().skips.length, 0);
 assert.equal(store.get().snapshot.messages.length, 4);
 
 // 免打扰（跨午夜）
@@ -117,6 +120,10 @@ assert.ok(isSkip('[不发]') && isSkip('不发') && isSkip(' 【不发】。') &
     assert.equal(sent.filter(c => !c.url.endsWith('/v1/chat/completions')).length, 0); // 没推送
     const after = skipStore.get();
     assert.equal(after.inbox?.length || 0, 0);
+    assert.equal(after.skips?.length, 1);
+    assert.equal(after.skips[0].chatId, after.snapshot.chatId);
+    assert.ok(Number(after.skips[0].at) > 0);
+    assert.equal(after.skips[0].thinking, '还在生气，不找她');
     assert.equal(after.count?.n || 0, 0);
     assert.equal(after.lastRun.thinking, '还在生气，不找她');
     assert.equal(whyNot(after, Date.now(), skipContext), '沉默时间还不够');

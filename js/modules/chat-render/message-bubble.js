@@ -454,6 +454,31 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         }
         return wrapper;
     }
+    // 主动消息唤醒了但他选择不发：灰色通知，点开看他当时的思考（只显示，不进上下文）
+    if (message.isProactiveSkip) {
+        wrapper.className = 'message-wrapper system-notification proactive-skip-notice';
+        const box = document.createElement('div');
+        box.style.cssText = 'display:flex;flex-direction:column;align-items:center;max-width:88%;margin:0 auto;';
+        const bubble = document.createElement('div');
+        bubble.className = 'system-notification-bubble';
+        bubble.style.cursor = 'pointer';
+        const label = message.proactiveSkipText || String(content).replace(/^\[system-display:/, '').replace(/\]$/, '');
+        bubble.textContent = `${label} ▸`;
+        const detail = document.createElement('div');
+        detail.className = 'proactive-skip-thinking';
+        detail.style.cssText = 'display:none;margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(200,200,200,0.3);color:#666;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left;max-height:50vh;overflow-y:auto;';
+        detail.textContent = message.proactiveThinking ? message.proactiveThinking : '这次没有带回思考过程';
+        bubble.addEventListener('click', event => {
+            event.stopPropagation();
+            const open = detail.style.display === 'none';
+            detail.style.display = open ? 'block' : 'none';
+            bubble.textContent = `${label} ${open ? '▾' : '▸'}`;
+        });
+        box.appendChild(bubble);
+        box.appendChild(detail);
+        wrapper.appendChild(box);
+        return wrapper;
+    }
     // 头像操作消息：开关开启时渲染为灰色系统通知
     if (avatarActionMatch && chat.showAvatarActionMsg && !isThinking) {
         wrapper.className = 'message-wrapper system-notification';

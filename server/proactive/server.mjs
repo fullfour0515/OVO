@@ -494,6 +494,8 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
                 next.lastSkipAt = at;
                 next.retryAfter = 0;
                 next.lastRun = { at, result: '他这次选择了不发', ...checked, ...routeInfo, ...(thinking ? { thinking: thinking.slice(0, 4000) } : {}) };
+                // 留一条给手机端：聊天窗口里显示「几点几分唤醒，他选了不发」，点开看 thinking
+                next.skips = [...(next.skips || []), { id: randomUUID(), chatId: state.snapshot.chatId, at, ...(thinking ? { thinking: thinking.slice(0, 20000) } : {}) }].slice(-30);
             });
             return { sent: false, skipped: true, reason: '他这次选择了不发', thinking };
         }
@@ -715,7 +717,7 @@ export function createProactiveServer(context) {
             const route = new URL(req.url, 'http://localhost').pathname;
             if (route === '/backups' || route.startsWith('/backup/')) return await handleBackup(req, res, route, context.backups, reply);
             if (req.method === 'GET' && route === '/status') return reply(200, status());
-            if (req.method === 'GET' && route === '/inbox') return reply(200, { items: store.get().inbox || [] });
+            if (req.method === 'GET' && route === '/inbox') return reply(200, { items: store.get().inbox || [], skips: store.get().skips || [] });
             if (req.method !== 'POST') throw new HttpError(404, '接口不存在');
             if (route === '/sync-request') {
                 const payload = await readBody(req, 64 * 1024 * 1024);
@@ -764,6 +766,7 @@ export function createProactiveServer(context) {
                 store.update(next => {
                     const taken = (next.inbox || []).filter(item => ids.has(item.id));
                     next.inbox = (next.inbox || []).filter(item => !ids.has(item.id));
+                    next.skips = (next.skips || []).filter(item => !ids.has(item.id));
                     // 取走的消息并进快照，下次生成时接得上
                     if (next.snapshot) for (const item of taken) if (item.chatId === next.snapshot.chatId) {
                         next.snapshot.messages.push({ role: 'assistant', content: item.text });

@@ -339,6 +339,23 @@
         }
     }
 
+    // 「几点几分唤醒，他选择了不发」：只给她看，不进他的上下文
+    function skipNotice(chat, skip) {
+        const at = Number(skip.at) || Date.now();
+        const d = new Date(at), now = new Date();
+        const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        const sameDay = d.toDateString() === now.toDateString();
+        const when = sameDay ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+        const name = (chat && (chat.realName || chat.name)) || '他';
+        const text = `${when} 触发唤醒，${name}选择了不发`;
+        return {
+            id: `proskip_${skip.id}`, role: 'system', type: 'proactive_skip', timestamp: at,
+            content: `[system-display:${text}]`, parts: [{ type: 'text', text: `[system-display:${text}]` }],
+            proactiveSkipText: text, proactiveThinking: String(skip.thinking || '').replace(/<\/?(thinking|think)>/gi, '').trim(),
+            isProactiveSkip: true, isContextDisabled: true, excludeFromContext: true, proactiveItemId: skip.id
+        };
+    }
+
     async function pullInbox() {
         if (!ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
         if (pulling && Date.now() - pullingSince < 45000) { pullAgain = true; return 0; }
@@ -346,12 +363,30 @@
         pullingSince = Date.now();
         pullAgain = false;
         try {
-            const { items = [] } = await request('/inbox');
-            if (!items.length) return 0;
+            const { items = [], skips = [] } = await request('/inbox');
+            if (!items.length && !(Array.isArray(skips) && skips.length)) return 0;
             const done = doneIds();
             const taken = [];
             let shown = 0;
-            for (const item of [...items].sort((a, b) => a.createdAt - b.createdAt)) {
+            // 消息和「选了不发」按时间排在一起入库
+            const queue = [
+                ...items.map(item => ({ item, at: Number(item.createdAt) || 0 })),
+                ...(Array.isArray(skips) ? skips : []).filter(skip => skip && typeof skip.id === 'string').map(skip => ({ skip, at: Number(skip.at) || 0 }))
+            ].sort((a, b) => a.at - b.at);
+            for (const entry of queue) {
+                if (entry.skip) {
+                    const skip = entry.skip;
+                    const chat = db.characters.find(c => c.id === skip.chatId);
+                    if (done.has(skip.id) || !chat) { taken.push(skip.id); continue; }
+                    (chat.history ||= []).push(skipNotice(chat, skip));
+                    if (typeof currentChatId !== 'undefined' && currentChatId === skip.chatId && typeof renderMessages === 'function') renderMessages(false, true);
+                    if (typeof saveCharacter === 'function') await saveCharacter(skip.chatId);
+                    done.add(skip.id);
+                    rememberDone(done);
+                    taken.push(skip.id);
+                    continue;
+                }
+                const item = entry.item;
                 const chat = db.characters.find(c => c.id === item.chatId);
                 if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
                 const before = new Set((chat.history || []).map(m => m.id));
