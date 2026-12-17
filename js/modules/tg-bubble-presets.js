@@ -81,9 +81,9 @@
     // 卡片类消息：除了文字气泡以外，要跟着换颜色的
     const CARDS = ['.transfer-card', '.location-card', '.gift-card', '.pv-card', '.receipt-bubble', '.forum-share-card', '.theater-share-card-bubble', '.pomodoro-record-card', '.family-card-bubble'];
     // 尾巴形状：贴着气泡那条边往下，弯到外侧尖角，底边平的
-    const svgUri = d => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 14" preserveAspectRatio="none"><path d="${d}" fill="#000"/></svg>`);
-    const TAIL_R = svgUri('M0 0C0 6.2 1.6 10.6 7 12.6C7.9 12.9 7.8 14 6.8 14H0Z');
-    const TAIL_L = svgUri('M8 0C8 6.2 6.4 10.6 1 12.6C0.1 12.9 0.2 14 1.2 14H8Z');
+    const svgUri = d => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19 17" preserveAspectRatio="none"><path d="${d}" fill="#000"/></svg>`);
+    const TAIL_R = svgUri('M12 0C12 8 13.5 13.5 18.3 16.2Q19.2 16.7 18.4 17L7.5 17C5.8 17 4.2 16.2 3 14.2A16.3 16.3 0 0 0 11.3 0Z');
+    const TAIL_L = svgUri('M7 0C7 8 5.5 13.5 0.7 16.2Q-0.2 16.7 0.6 17L11.5 17C13.2 17 14.8 16.2 16 14.2A16.3 16.3 0 0 1 7.7 0Z');
     const both = (side, list) => list.map(c => `#chat-room-screen .message-wrapper.${side} ${c}`).join(',\n');
 
     function buildCss(t) {
@@ -128,8 +128,8 @@ ${S} .message-bubble {
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
   line-height: 1.38;
 }
-${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 0 !important; }
-${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 0 !important; }
+${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 17px !important; }
+${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 17px !important; }
 ${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-s) !important; }
 ${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-s) !important; }
 ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { color: inherit !important; }
@@ -137,15 +137,15 @@ ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { c
 /* 小尾巴：同一边连着发的，只有最后一条带；尾巴那一角是直角，尾巴从角上弯出去 */
 ${S} .message-wrapper.sent .message-bubble::before,
 ${S} .message-wrapper.received .message-bubble::before {
-  content: ''; position: absolute; bottom: 0; width: 8px; height: 14px; pointer-events: none;
+  content: ''; position: absolute; bottom: 0; width: 19px; height: 17px; pointer-events: none;
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
 ${S} .message-wrapper.sent .message-bubble::before {
-  right: -7.5px; background: var(--tg-out);
+  right: -7px; background: var(--tg-out);
   -webkit-mask-image: url("${TAIL_R}"); mask-image: url("${TAIL_R}");
 }
 ${S} .message-wrapper.received .message-bubble::before {
-  left: -7.5px; background: var(--tg-in);
+  left: -7px; background: var(--tg-in);
   -webkit-mask-image: url("${TAIL_L}"); mask-image: url("${TAIL_L}");
 }
 ${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble::before,
@@ -331,7 +331,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝":["jivw28_26324"],"TG·粉紫奶油":["l594iy_25893"],"TG·橘子汽水":["6gkdeq_25886"],"TG·粉蓝汽水":["1kf6em6_25891"],"TG·烟灰":["x7jimt_25909"],"TG·百合粉":["iv2esy_25889"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
