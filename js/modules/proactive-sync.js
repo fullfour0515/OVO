@@ -21,6 +21,26 @@
     function saveSettings(value) { localStorage.setItem(STORAGE_KEY, JSON.stringify(value)); }
     function ready(s = settings()) { return s.enabled && s.url && s.token; }
 
+    // 每轮回完以后两次上传（快照、原样请求）的结果记在本机，「查看状态」里能看到。
+    // 以前失败只写控制台，手机上看不见，服务器那边也不知道为什么没收到。
+    const LOG_KEY = 'ovo_proactive_sync_log_v1';
+    function syncLog() { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '{}') || {}; } catch (_) { return {}; } }
+    function note(kind, ok, text) {
+        try {
+            const log = syncLog();
+            log[kind] = { at: Date.now(), ok: !!ok, text: String(text || '').slice(0, 300) };
+            localStorage.setItem(LOG_KEY, JSON.stringify(log));
+        } catch (_) { /* 记不下也不影响聊天 */ }
+    }
+    function describeLog() {
+        const log = syncLog();
+        const line = (label, item) => item
+            ? `${label}：${item.ok ? '传上去了' : '没传上去'}（${new Date(item.at).toLocaleString()}）${item.text ? ' ' + item.text : ''}`
+            : `${label}：这次打开 OVO 以来还没记录`;
+        return ['本机上次上传', line('快照', log.snapshot), line('原样请求', log.request)].join('\n');
+    }
+    let requestSkipReason = '';
+
     function minutesOr(value, fallback) {
         const n = Math.round(Number(value));
         return Number.isFinite(n) && n > 0 ? n : fallback;
@@ -122,33 +142,38 @@
     function captureRequest(chat, info) {
         try {
             if (!chat || !info || !info.body || !isTarget(chat) || !ready()) return;
-            if (info.protocol !== 'anthropic') { capturedRequest = null; return; }
+            if (info.protocol !== 'anthropic') { capturedRequest = null; requestSkipReason = `这轮请求不是官方格式（${info.protocol || '未知'}），没存原样请求`; return; }
+            requestSkipReason = '';
             const body = {};
             Object.keys(info.body).forEach(key => { if (!key.startsWith('__')) body[key] = info.body[key]; });
             capturedRequest = { chatId: chat.id, json: JSON.stringify(body), capturedAt: Date.now(), json2: '' };
         } catch (error) {
             capturedRequest = null;
+            requestSkipReason = '存请求时出错：' + error.message;
             console.warn('[OvoProactive] 存请求失败', error.message);
         }
     }
 
     function attachReply(chat, reply) {
-        if (!capturedRequest || capturedRequest.chatId !== chat.id || !reply) { capturedRequest = null; return; }
+        if (!capturedRequest) { if (!requestSkipReason) requestSkipReason = '这轮没存到原样请求'; return; }
+        if (capturedRequest.chatId !== chat.id) { capturedRequest = null; requestSkipReason = '存下的请求是别的聊天的'; return; }
+        if (!reply) { capturedRequest = null; requestSkipReason = '他这轮回复去掉思考后是空的'; return; }
         try {
             const body = JSON.parse(capturedRequest.json);
-            if (!Array.isArray(body.messages) || !body.messages.length) { capturedRequest = null; return; }
+            if (!Array.isArray(body.messages) || !body.messages.length) { capturedRequest = null; requestSkipReason = '存下的请求里没有聊天记录'; return; }
             body.messages.push({ role: 'assistant', content: [{ type: 'text', text: reply }] });
             capturedRequest.json2 = JSON.stringify(body);
             capturedRequest.json = '';
-        } catch (_) { capturedRequest = null; }
+        } catch (error) { capturedRequest = null; requestSkipReason = '接上回复时出错：' + error.message; }
     }
 
     async function syncRequest(lastMessageAt) {
         const item = capturedRequest;
-        if (!item || !item.json2 || requestRouteMissing) return;
+        if (requestRouteMissing) { note('request', false, '服务器没有 /sync-request 这个口（返回 404），这次打开 OVO 不再传'); return; }
+        if (!item || !item.json2) { note('request', false, requestSkipReason || '这轮没有可传的原样请求'); return; }
         const s = settings();
         let url;
-        try { url = new URL(s.url); } catch (_) { return; }
+        try { url = new URL(s.url); } catch (_) { note('request', false, '服务地址填得不对'); return; }
         const payload = '{"chatId":' + JSON.stringify(item.chatId) + ',"protocol":"anthropic"'
             + ',"capturedAt":' + item.capturedAt + ',"lastMessageAt":' + lastMessageAt + ',"body":' + item.json2 + '}';
         const headers = { Authorization: 'Bearer ' + s.token, 'Content-Type': 'application/json' };
@@ -157,20 +182,51 @@
             body = await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
             headers['Content-Encoding'] = 'gzip';
         }
-        const response = await fetch(url.href.replace(/\/$/, '') + '/sync-request', { method: 'POST', credentials: 'omit', cache: 'no-store', headers, body });
-        if (response.status === 404) { requestRouteMissing = true; return; } // 服务器还没接这个口，这次打开页面就不再传
-        if (!response.ok) throw new Error(`原样请求同步失败：${response.status}`);
+        const size = `${Math.max(1, Math.round((body.byteLength || body.length || 0) / 1024))}KB`;
+        // 网络断了或服务器一时出错，隔几秒再试一次
+        let response = null, lastError = '';
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 5000));
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), 60000);
+            try {
+                response = await fetch(url.href.replace(/\/$/, '') + '/sync-request', { method: 'POST', credentials: 'omit', cache: 'no-store', headers, body, signal: abort.signal });
+                if (response.ok || response.status < 500) break;
+                lastError = `服务器返回 ${response.status}`;
+            } catch (error) {
+                response = null;
+                lastError = error.name === 'AbortError' ? '一分钟没传完，超时了' : `网络出错：${error.message}`;
+            } finally { clearTimeout(timer); }
+        }
+        if (!response) { note('request', false, `${lastError}（${size}，试了两次）`); throw new Error('原样请求同步失败：' + lastError); }
+        if (response.status === 404) { requestRouteMissing = true; note('request', false, '服务器没有 /sync-request 这个口（返回 404）'); return; } // 服务器还没接这个口，这次打开页面就不再传
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            const known = { 401: 'Token 不对', 403: '服务器没允许这个网站来源', 413: '请求太大，服务器不收' };
+            const reason = known[response.status] || data.error || `服务器返回 ${response.status}`;
+            note('request', false, `${reason}（${size}）`);
+            throw new Error(`原样请求同步失败：${reason}`);
+        }
+        note('request', true, size);
         if (capturedRequest === item) capturedRequest = null; // 传上去了就不留在内存里
     }
 
     // 每次回复完成时调用：把这次回复接到快照后面，同步上去
     function afterReply(chat, fullResponse) {
-        if (!ready() || !captured || !chat || captured.chatId !== chat.id || !isTarget(chat)) return;
+        if (!ready() || !chat || !isTarget(chat)) return;
+        if (!captured || captured.chatId !== chat.id) {
+            const why = !captured ? '这轮没拿到快照（请求不是走普通聊天那条路拼的）' : '手上的快照是别的聊天的';
+            note('snapshot', false, why);
+            note('request', false, why + '，原样请求也就没传');
+            return;
+        }
         const reply = stripThinking(fullResponse);
         if (reply) captured.messages.push({ role: 'assistant', content: reply });
         captured.messages = captured.messages.slice(-400);
         attachReply(chat, reply);
-        sync().catch(error => console.warn('[OvoProactive] 同步失败', error.message));
+        const count = captured.messages.length;
+        sync().then(() => note('snapshot', true, `${count} 条`))
+            .catch(error => { note('snapshot', false, error.name === 'AbortError' ? '15 秒没传完，超时了' : error.message); console.warn('[OvoProactive] 同步失败', error.message); });
         syncRequest(Math.min(Date.now(), captured.lastUserAt || Date.now())).catch(error => console.warn('[OvoProactive]', error.message));
     }
 
@@ -469,7 +525,11 @@
             const s2 = read();
             if (!s2.url || !s2.token) { status.textContent = '先填服务地址和 Token'; return; }
             if (act === 'save') run('同步', async () => { const r = await sync(); if (s2.enabled) onVisible(); return '已保存。\n' + describeStatus(r); });
-            if (act === 'status') run('查询', async () => describeStatus(await request('/status')));
+            if (act === 'status') run('查询', async () => {
+                let server;
+                try { server = describeStatus(await request('/status')); } catch (error) { server = `服务器状态查不到：${error.message}`; }
+                return `${describeLog()}\n\n${server}`;
+            });
             if (act === 'trigger') run('生成', async () => {
                 const r = await request('/trigger', 'POST', {});
                 if (r.skipped) return `他这次选择了不发${r.thinking ? `\n他当时在想：${clip(r.thinking)}` : ''}`;
