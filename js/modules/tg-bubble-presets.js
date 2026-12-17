@@ -97,6 +97,18 @@ ${S} .message-wrapper.received .message-bubble-row { align-items: flex-end !impo
 ${S} .message-wrapper.received .message-bubble-row > .message-info { align-self: flex-end !important; }
 ${S} .message-wrapper.received .message-avatar { width: 44px !important; height: 44px !important; border-radius: 50% !important; }
 ${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble-row > .message-info { visibility: hidden !important; }`
+        },
+        {
+            name: 'TG·焦糖拿铁', desc: '奶咖暖棕，配秋冬棕色毛绒壁纸',
+            bg: '#8a6a52', bgImg: 'linear-gradient(170deg,#cfae8d,#6e4f3a)', pattern: 'rgba(255,236,214,0.09)',
+            head: 'rgba(247,238,228,0.93)', headFg: '#3b2a1e', sub: '#9a8470', accent: '#a8693a',
+            out: 'rgba(236,212,182,0.93)', outFg: '#3b2a1e', outMeta: '#a07a55',
+            inn: 'rgba(255,249,242,0.94)', innFg: '#3b2a1e', inMeta: '#ad9a86',
+            bar: 'rgba(247,238,228,0.93)', field: '#fffaf4', fieldFg: '#3b2a1e', icon: '#9a8470',
+            pill: 'rgba(86,58,38,0.45)', pillFg: '#fff6ec', line: 'rgba(80,50,20,0.10)', shadow: '0 1px 2px rgba(60,35,15,0.18)', blur: '10px',
+            extra: S => `
+/* 焦糖拿铁：双勾焦糖色 */
+${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #c08a52; }`
         }
     ];
 
