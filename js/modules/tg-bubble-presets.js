@@ -328,6 +328,50 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 ` : ''}`;
     }
 
+
+    // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
+    // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
+    const OLD_VERSIONS = {"TG·夜蓝":["jivw28_26324"],"TG·粉紫奶油":["l594iy_25893"],"TG·橘子汽水":["6gkdeq_25886"],"TG·粉蓝汽水":["1kf6em6_25891"],"TG·烟灰":["x7jimt_25909"],"TG·百合粉":["iv2esy_25889"]};
+    function fingerprint(css) {
+        const s = String(css || '').trim();
+        let x = 5381;
+        for (let i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0;
+        return x.toString(36) + '_' + s.length;
+    }
+
+    async function upgrade() {
+        try {
+            if (typeof db === 'undefined' || !db) return 0;
+            const latest = {};
+            const oldToName = {};
+            presets().forEach(p => { latest[p.name] = p.css; });
+            Object.keys(OLD_VERSIONS).forEach(name => OLD_VERSIONS[name].forEach(f => { oldToName[f] = name; }));
+            const nameOf = css => (typeof css === 'string' && css.trim().startsWith('/* TG·')) ? oldToName[fingerprint(css)] : undefined;
+            let changed = 0;
+            let presetsChanged = false;
+            (Array.isArray(db.bubbleCssPresets) ? db.bubbleCssPresets : []).forEach(p => {
+                const name = p && nameOf(p.css);
+                if (name && latest[name]) { p.css = latest[name]; presetsChanged = true; changed++; }
+            });
+            if (presetsChanged && typeof saveGlobalSettings === 'function') await saveGlobalSettings(['bubbleCssPresets']);
+            const fix = async (list, save) => {
+                for (const chat of (Array.isArray(list) ? list : [])) {
+                    const name = chat && nameOf(chat.customBubbleCss);
+                    if (!name || !latest[name]) continue;
+                    chat.customBubbleCss = latest[name];
+                    changed++;
+                    if (typeof save === 'function') await save(chat.id);
+                }
+            };
+            await fix(db.characters, typeof saveCharacter === 'function' ? saveCharacter : null);
+            await fix(db.groups, typeof saveGroup === 'function' ? saveGroup : null);
+            return changed;
+        } catch (e) {
+            console.warn('[TG 预设] 升级旧版失败', e);
+            return 0;
+        }
+    }
+
     function presets() {
         return THEMES.map(t => ({ name: t.name, css: buildCss(t) }));
     }
@@ -353,5 +397,5 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
         }
     }
 
-    window.OvoTgBubblePresets = { THEMES, buildCss, presets, seed };
+    window.OvoTgBubblePresets = { THEMES, buildCss, presets, seed, upgrade, fingerprint };
 })();

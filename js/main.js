@@ -15,7 +15,7 @@ if ('serviceWorker' in navigator) {
 
 const init = async () => {
     await loadData();
-    try { window.OvoTgBubblePresets?.seed(); } catch (e) { console.warn(e); }
+    try { window.OvoTgBubblePresets?.upgrade().then(() => window.OvoTgBubblePresets.seed()); } catch (e) { console.warn(e); }
     if (!db.homeWidgetSettings || !db.homeWidgetSettings.topLeft) {
         db.homeWidgetSettings = JSON.parse(JSON.stringify(defaultWidgetSettings));
     }
