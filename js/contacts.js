@@ -357,7 +357,9 @@ function openProfileCard(charId) {
 
     let tokenCount = 0;
     if (typeof estimateChatTokens === 'function') {
-        tokenCount = estimateChatTokens(char.id, 'private');
+        // 算不出来时显示「待检测」，不再停在默认的 0，也不让后面「最近」那些跟着不更新
+        try { tokenCount = estimateChatTokens(char.id, 'private'); }
+        catch (error) { console.warn('[Token] 名片计数失败', error); tokenCount = '待检测'; }
     }
     const memoryEl = document.getElementById('pc-stat-memory');
     if (memoryEl) memoryEl.textContent = tokenCount;
