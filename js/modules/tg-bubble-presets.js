@@ -82,10 +82,10 @@
             name: 'TG·雾蓝', desc: '蓝紫磨砂半透明，配冷色照片壁纸',
             bg: '#6f7d9e', bgImg: 'linear-gradient(170deg,#b3c2e2,#56637f)', pattern: 'rgba(255,255,255,0.08)',
             head: 'rgba(232,236,245,0.90)', headFg: '#222', sub: '#7f879a', accent: '#4a78c8',
-            out: 'rgba(170,192,246,0.44)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.88)',
-            inn: 'rgba(212,218,234,0.48)', innFg: '#1c1c1e', inMeta: 'rgba(255,255,255,0.92)',
+            out: 'rgba(168,190,246,0.30)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.88)',
+            inn: 'rgba(214,220,236,0.34)', innFg: '#1c1c1e', inMeta: 'rgba(255,255,255,0.92)',
             bar: 'rgba(232,236,245,0.90)', field: '#ffffff', fieldFg: '#222', icon: '#7f879a',
-            pill: 'rgba(60,72,104,0.42)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 3px rgba(20,30,60,0.16)', blur: '22px',
+            pill: 'rgba(60,72,104,0.42)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 3px rgba(20,30,60,0.16)', blur: '3px',
             extra: S => `
 /* 雾蓝：双勾是蓝的；发出去的卡片按钮用蓝色，免得白底白字 */
 ${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #2b98c5; }
@@ -108,13 +108,13 @@ ${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wr
             name: 'TG·焦糖拿铁', desc: '奶咖暖棕毛玻璃，配秋冬棕色毛绒壁纸',
             bg: '#8a6a52', bgImg: 'linear-gradient(170deg,#cfae8d,#6e4f3a)', pattern: 'rgba(255,236,214,0.09)',
             head: 'rgba(247,238,228,0.93)', headFg: '#3b2a1e', sub: '#9a8470', accent: '#a8693a',
-            out: 'rgba(240,212,178,0.48)', outFg: '#33241a', outMeta: 'rgba(92,60,34,0.72)',
-            inn: 'rgba(255,246,236,0.52)', innFg: '#33241a', inMeta: 'rgba(92,60,34,0.62)',
+            out: 'rgba(240,210,174,0.34)', outFg: '#33241a', outMeta: 'rgba(92,60,34,0.72)',
+            inn: 'rgba(255,246,236,0.38)', innFg: '#33241a', inMeta: 'rgba(92,60,34,0.62)',
             bar: 'rgba(247,238,228,0.93)', field: '#fffaf4', fieldFg: '#3b2a1e', icon: '#9a8470',
-            pill: 'rgba(86,58,38,0.45)', pillFg: '#fff6ec', line: 'rgba(80,50,20,0.10)', shadow: '0 1px 3px rgba(60,35,15,0.16)', blur: '22px',
+            pill: 'rgba(86,58,38,0.45)', pillFg: '#fff6ec', line: 'rgba(80,50,20,0.10)', shadow: '0 1px 3px rgba(60,35,15,0.16)', blur: '4px',
             extra: S => `
 /* 焦糖拿铁：双勾焦糖色 */
-${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #c08a52; }`
+${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #8a5a2e; }`
         }
     ];
 
@@ -376,7 +376,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
