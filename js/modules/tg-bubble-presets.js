@@ -80,10 +80,12 @@
 
     // 卡片类消息：除了文字气泡以外，要跟着换颜色的
     const CARDS = ['.transfer-card', '.location-card', '.gift-card', '.pv-card', '.receipt-bubble', '.forum-share-card', '.theater-share-card-bubble', '.pomodoro-record-card', '.family-card-bubble'];
-    // 尾巴形状：贴着气泡那条边往下，弯到外侧尖角，底边平的
-    const svgUri = d => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19 17" preserveAspectRatio="none"><path d="${d}" fill="#000"/></svg>`);
-    const TAIL_R = svgUri('M12 0C12 8 13.5 13.5 18.3 16.2Q19.2 16.7 18.4 17L7.5 17C5.8 17 4.2 16.2 3 14.2A16.3 16.3 0 0 0 11.3 0Z');
-    const TAIL_L = svgUri('M7 0C7 8 5.5 13.5 0.7 16.2Q-0.2 16.7 0.6 17L11.5 17C13.2 17 14.8 16.2 16 14.2A16.3 16.3 0 0 1 7.7 0Z');
+    // 尾巴形状：照 TG 截图逐像素描的（单位 px，盒子 27×17，气泡边在 x=21/6），贴边往下甩出圆头尖，
+    // 底边一个圆弧小凹口。上缘沿气泡那角（椭圆 20×17）往里压 k px 盖住接缝；半透明的气泡压少一点，免得叠出一道亮边
+    const svgUri = d => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 27 17" preserveAspectRatio="none"><path d="${d}" fill="#000"/></svg>`);
+    const TAIL_R = k => svgUri(`M21 8.4C21.05 8.67 21.17 9.53 21.3 10C21.43 10.47 21.63 10.78 21.8 11.2C21.97 11.62 22.1 12.08 22.3 12.5C22.5 12.92 22.73 13.3 23 13.7C23.27 14.1 23.58 14.53 23.9 14.9C24.22 15.27 24.62 15.62 24.9 15.9C25.18 16.18 25.43 16.39 25.6 16.55C25.77 16.71 25.92 16.8 25.9 16.88C25.88 16.95 25.75 16.98 25.5 17C25.25 17.02 24.9 17 24.4 17C23.9 17 23.13 17.01 22.5 17C21.87 16.99 21.07 17 20.6 16.95C20.13 16.9 20.03 16.83 19.7 16.72C19.37 16.61 18.98 16.43 18.6 16.28C18.22 16.13 17.8 15.96 17.4 15.8C17 15.64 16.6 15.48 16.2 15.3C15.8 15.12 15.38 14.9 15 14.7C14.62 14.5 14.23 14.26 13.9 14.1C13.57 13.94 13.28 13.82 13 13.75C12.72 13.68 12.47 13.65 12.2 13.7C11.93 13.75 11.7 13.88 11.4 14.05C11.1 14.22 10.77 14.47 10.4 14.7C10.03 14.93 9.63 15.22 9.2 15.45C8.77 15.68 8.33 15.91 7.8 16.1C7.27 16.29 6.63 16.45 6 16.58C5.37 16.71 4.6 16.83 4 16.9C3.4 16.97 2.67 16.98 2.4 17L1 17L1 17L1 ${17 - k}A${20 - k} ${17 - k} 0 0 0 ${21 - k} 0L21 0Z`);
+    const TAIL_L = k => svgUri(`M6 8.4C5.95 8.67 5.83 9.53 5.7 10C5.57 10.47 5.37 10.78 5.2 11.2C5.03 11.62 4.9 12.08 4.7 12.5C4.5 12.92 4.27 13.3 4 13.7C3.73 14.1 3.42 14.53 3.1 14.9C2.78 15.27 2.38 15.62 2.1 15.9C1.82 16.18 1.57 16.39 1.4 16.55C1.23 16.71 1.08 16.8 1.1 16.88C1.12 16.95 1.25 16.98 1.5 17C1.75 17.02 2.1 17 2.6 17C3.1 17 3.87 17.01 4.5 17C5.13 16.99 5.93 17 6.4 16.95C6.87 16.9 6.97 16.83 7.3 16.72C7.63 16.61 8.02 16.43 8.4 16.28C8.78 16.13 9.2 15.96 9.6 15.8C10 15.64 10.4 15.48 10.8 15.3C11.2 15.12 11.62 14.9 12 14.7C12.38 14.5 12.77 14.26 13.1 14.1C13.43 13.94 13.72 13.82 14 13.75C14.28 13.68 14.53 13.65 14.8 13.7C15.07 13.75 15.3 13.88 15.6 14.05C15.9 14.22 16.23 14.47 16.6 14.7C16.97 14.93 17.37 15.22 17.8 15.45C18.23 15.68 18.67 15.91 19.2 16.1C19.73 16.29 20.37 16.45 21 16.58C21.63 16.71 22.4 16.83 23 16.9C23.6 16.97 24.33 16.98 24.6 17L26 17L26 17L26 ${17 - k}A${20 - k} ${17 - k} 0 0 1 ${6 + k} 0L6 0Z`);
+    const seamK = c => /rgba/.test(c) ? 0.3 : 0.8;
     const both = (side, list) => list.map(c => `#chat-room-screen .message-wrapper.${side} ${c}`).join(',\n');
 
     function buildCss(t) {
@@ -128,8 +130,8 @@ ${S} .message-bubble {
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
   line-height: 1.38;
 }
-${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 17px !important; }
-${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 17px !important; }
+${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 20px 17px !important; }
+${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 20px 17px !important; }
 ${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-s) !important; }
 ${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-s) !important; }
 ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { color: inherit !important; }
@@ -137,16 +139,16 @@ ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { c
 /* 小尾巴：同一边连着发的，只有最后一条带；尾巴那一角是直角，尾巴从角上弯出去 */
 ${S} .message-wrapper.sent .message-bubble::before,
 ${S} .message-wrapper.received .message-bubble::before {
-  content: ''; position: absolute; bottom: 0; width: 19px; height: 17px; pointer-events: none;
+  content: ''; position: absolute; bottom: 0; width: 27px; height: 17px; pointer-events: none;
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
 }
 ${S} .message-wrapper.sent .message-bubble::before {
-  right: -7px; background: var(--tg-out);
-  -webkit-mask-image: url("${TAIL_R}"); mask-image: url("${TAIL_R}");
+  right: -6px; background: var(--tg-out);
+  -webkit-mask-image: url("${TAIL_R(seamK(t.out))}"); mask-image: url("${TAIL_R(seamK(t.out))}");
 }
 ${S} .message-wrapper.received .message-bubble::before {
-  left: -7px; background: var(--tg-in);
-  -webkit-mask-image: url("${TAIL_L}"); mask-image: url("${TAIL_L}");
+  left: -6px; background: var(--tg-in);
+  -webkit-mask-image: url("${TAIL_L(seamK(t.inn))}"); mask-image: url("${TAIL_L(seamK(t.inn))}");
 }
 ${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble::before,
 ${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble::before { display: none; }
@@ -331,7 +333,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
