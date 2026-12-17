@@ -244,6 +244,21 @@
         return document.querySelector('.phone-screen') || document.body;
     }
 
+    // 全文卡片按段落排：空行分段，段与段之间留固定间距（不再用一整行空白）
+    function renderParagraphs(el, text) {
+        if (el._ovoText === text) return;
+        el._ovoText = text;
+        const parts = text.replace(/\s+$/, '').split(/\n[ \t\u3000]*\n+/);
+        const frag = document.createDocumentFragment();
+        parts.forEach(part => {
+            const para = document.createElement('p');
+            para.className = 'ovo-think-p';
+            para.textContent = part.replace(/^\n+/, '');
+            frag.appendChild(para);
+        });
+        el.replaceChildren(frag);
+    }
+
     function openSheet(getText, isLive, getSeconds) {
         closeSheet(true);
         const overlay = document.createElement('div');
@@ -273,7 +288,7 @@
             refresh() {
                 const live = isLive();
                 const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-                textEl.textContent = String(getText() || '').replace(/^\s+/, '');
+                renderParagraphs(textEl, String(getText() || '').replace(/^\s+/, ''));
                 const sec = getSeconds();
                 metaEl.textContent = live ? `思考中 · ${formatSeconds(sec)}` : (sec ? `思考了 ${formatSeconds(sec)}` : '思考过程');
                 overlay.classList.toggle('is-live', live);

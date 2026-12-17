@@ -152,8 +152,8 @@ body.night-mode-active .ovo-think-box::before {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    width: calc(100% - 16px);
-    max-width: 560px;
+    width: calc(100% - 10px);
+    max-width: 600px;
     max-height: 78%;
     margin-bottom: max(8px, env(safe-area-inset-bottom));
     border-radius: 34px;
@@ -235,7 +235,9 @@ body.night-mode-active .ovo-think-box::before {
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
-    padding: 6px 22px 26px;
+    padding: 6px 18px 26px;
+    /* 字号按卡片宽度算：一行大约 34 个字 */
+    container-type: inline-size;
 }
 
 .ovo-think-sheet-sub {
@@ -261,11 +263,23 @@ body.night-mode-active .ovo-think-box::before {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    font-size: 15px;
-    line-height: 1.8;
+    font-size: 11px;
+    font-size: clamp(10px, calc(100cqw / 34.5), 15px);
+    line-height: 1.62;
+    letter-spacing: 0;
     color: #2c2c2e;
     -webkit-user-select: text;
     user-select: text;
+}
+
+/* 段落：段内行距 1.62，段与段之间多留约 3/4 行 */
+.ovo-think-sheet-text .ovo-think-p {
+    margin: 0 0 1.22em;
+    white-space: pre-wrap;
+}
+
+.ovo-think-sheet-text .ovo-think-p:last-child {
+    margin-bottom: 0;
 }
 
 /* 夜间模式 */
