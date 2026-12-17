@@ -96,7 +96,7 @@ ${S} {
   --tg-in: ${t.inn}; --tg-in-fg: ${t.innFg}; --tg-in-meta: ${t.inMeta};
   --tg-accent: ${t.accent}; --tg-line: ${t.line}; --tg-shadow: ${t.shadow}; --tg-blur: ${t.blur};
   --tg-pill: ${t.pill}; --tg-pill-fg: ${t.pillFg};
-  --tg-r: 17px; --tg-r-s: 6px;
+  --tg-r: 17px; --tg-r-s: 6px; --tg-r-m: 12px;
   background-color: ${t.bg};
 }
 /* 没设聊天壁纸时用自带底色；设了壁纸就用壁纸 */
@@ -125,15 +125,18 @@ ${S} .message-bubble.received, ${S} .message-wrapper.received .message-bubble {
   background: var(--tg-in) !important; color: var(--tg-in-fg) !important;
 }
 ${S} .message-bubble {
-  border-radius: var(--tg-r) !important; padding: 7px 12px !important;
+  border-radius: var(--tg-r) !important; padding: 9px 12px !important;
   box-shadow: var(--tg-shadow) !important;
   -webkit-backdrop-filter: blur(var(--tg-blur)) !important; backdrop-filter: blur(var(--tg-blur)) !important;
   line-height: 1.38;
 }
 ${S} .message-wrapper.sent .message-bubble { border-bottom-right-radius: 20px 17px !important; }
 ${S} .message-wrapper.received .message-bubble { border-bottom-left-radius: 20px 17px !important; }
-${S} .message-wrapper.sent + .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-s) !important; }
-${S} .message-wrapper.received + .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-s) !important; }
+/* 尾巴那一侧：一组里第一条的上角中等圆，后面几条的上角、非最后一条的下角都是小圆角 */
+${S} .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-m) !important; }
+${S} .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-m) !important; }
+${S} .message-wrapper.sent:not(.ovo-think-wrap) + .message-wrapper.sent .message-bubble { border-top-right-radius: var(--tg-r-s) !important; }
+${S} .message-wrapper.received:not(.ovo-think-wrap) + .message-wrapper.received .message-bubble { border-top-left-radius: var(--tg-r-s) !important; }
 ${S} .message-bubble .bubble-content, ${S} .message-bubble .translation-text { color: inherit !important; }
 
 /* 小尾巴：同一边连着发的，只有最后一条带；尾巴那一角是直角，尾巴从角上弯出去 */
@@ -150,10 +153,10 @@ ${S} .message-wrapper.received .message-bubble::before {
   left: -6px; background: var(--tg-in);
   -webkit-mask-image: url("${TAIL_L(seamK(t.inn))}"); mask-image: url("${TAIL_L(seamK(t.inn))}");
 }
-${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble::before,
-${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble::before { display: none; }
-${S} .message-wrapper.sent:has(+ .message-wrapper.sent) .message-bubble { border-bottom-right-radius: var(--tg-r-s) !important; }
-${S} .message-wrapper.received:has(+ .message-wrapper.received) .message-bubble { border-bottom-left-radius: var(--tg-r-s) !important; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent:not(.ovo-think-wrap)) .message-bubble::before,
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble::before { display: none; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent:not(.ovo-think-wrap)) .message-bubble { border-bottom-right-radius: var(--tg-r-s) !important; }
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble { border-bottom-left-radius: var(--tg-r-s) !important; }
 
 /* 时间放进气泡右下角（聊天设置里开了显示时间才有） */
 ${S}.show-timestamp .message-bubble .message-time {
@@ -163,7 +166,7 @@ ${S}.show-timestamp .message-bubble .message-time {
 }
 ${S}.show-timestamp .message-wrapper.sent .message-bubble .message-time { color: var(--tg-out-meta) !important; }
 ${S}.show-timestamp .message-wrapper.received .message-bubble .message-time { color: var(--tg-in-meta) !important; }
-${S}.show-timestamp .message-wrapper.sent .message-bubble .message-time::after { content: ' ✓✓'; letter-spacing: -3px; margin-left: 1px; }
+${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { content: ' ✓✓'; letter-spacing: -3px; margin-left: 1px; }
 
 /* 卡片、语音条、照片的时间：盖在右下角 */
 ${S}.show-timestamp .voice-bubble .message-time,
@@ -299,10 +302,10 @@ ${S} .system-notification-bubble, ${S} .time-divider .system-notification-bubble
 ${S} .proactive-skip-thinking { background: var(--tg-in) !important; color: var(--tg-in-fg) !important; border-radius: 12px !important; }
 
 /* 间距：同一个人连着发的挨近一点，换人再空开 */
-${S} .message-wrapper.sent:has(+ .message-wrapper.sent),
-${S} .message-wrapper.received:has(+ .message-wrapper.received) { margin-bottom: 4px !important; }
-${S} .message-wrapper.sent:has(+ .message-wrapper.received),
-${S} .message-wrapper.received:has(+ .message-wrapper.sent) { margin-bottom: 10px !important; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.sent:not(.ovo-think-wrap)),
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) { margin-bottom: 4px !important; }
+${S} .message-wrapper.sent:has(+ .message-wrapper.received:not(.ovo-think-wrap)),
+${S} .message-wrapper.received:has(+ .message-wrapper.sent:not(.ovo-think-wrap)) { margin-bottom: 10px !important; }
 
 /* 底部输入栏 */
 ${S} .chat-input-wrapper, ${S} .message-input-area {
@@ -333,7 +336,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
