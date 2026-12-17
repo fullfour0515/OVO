@@ -1,6 +1,8 @@
 // TG 风格气泡预设：六套，第一次打开时放进「气泡 CSS 预设」列表，之后跟自己的预设一样用。
 (function () {
     const SEED_KEY = 'ovo_tg_bubble_presets_v1';
+    const SEEDED_KEY = 'ovo_tg_bubble_presets_seeded';
+    const FIRST_SIX = ['TG·夜蓝', 'TG·粉紫奶油', 'TG·橘子汽水', 'TG·粉蓝汽水', 'TG·烟灰', 'TG·百合粉'];
 
     // 小图案：心、星、点、圈，自己画的
     const PATTERN = (stroke) => "url(\"data:image/svg+xml," + encodeURIComponent(
@@ -75,6 +77,20 @@
             inn: 'rgba(255,255,255,0.97)', innFg: '#222', inMeta: '#9a9a9a',
             bar: 'rgba(244,242,243,0.94)', field: '#ffffff', fieldFg: '#222', icon: '#8e8e93',
             pill: 'rgba(0,0,0,0.30)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 2px rgba(0,0,0,0.15)', blur: '8px'
+        },
+        {
+            name: 'TG·雾蓝', desc: '蓝紫磨砂半透明，配冷色照片壁纸',
+            bg: '#6f7d9e', bgImg: 'linear-gradient(170deg,#b3c2e2,#56637f)', pattern: 'rgba(255,255,255,0.08)',
+            head: 'rgba(232,236,245,0.90)', headFg: '#222', sub: '#7f879a', accent: '#4a78c8',
+            out: 'rgba(176,197,247,0.62)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.88)',
+            inn: 'rgba(212,218,233,0.64)', innFg: '#1c1c1e', inMeta: 'rgba(255,255,255,0.92)',
+            bar: 'rgba(232,236,245,0.90)', field: '#ffffff', fieldFg: '#222', icon: '#7f879a',
+            pill: 'rgba(60,72,104,0.42)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 2px rgba(30,40,70,0.12)', blur: '14px',
+            extra: S => `
+/* 雾蓝：双勾是蓝的；发出去的卡片按钮用蓝色，免得白底白字 */
+${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #2b98c5; }
+${S} .message-wrapper.sent .transfer-card, ${S} .message-wrapper.sent .location-card, ${S} .message-wrapper.sent .gift-card,
+${S} .message-wrapper.sent .receipt-bubble { --tg-card-btn: #4a78c8; }`
         }
     ];
 
@@ -330,7 +346,7 @@ ${S} #chat-expansion-panel .expansion-item-name { color: #c7d0d9 !important; }
 ${S} #chat-expansion-panel .expansion-item-icon { background: #242f3d !important; color: #6ab3f3 !important; }
 ${S} #reply-preview-bar { background: #17212b !important; color: #fff !important; }
 ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
-` : ''}`;
+` : ''}${t.extra ? t.extra(S) : ''}`;
     }
 
 
@@ -386,15 +402,25 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
     async function seed() {
         try {
             if (typeof db === 'undefined' || !db) return false;
-            if (localStorage.getItem(SEED_KEY)) return false;
+            // 记下已经放过的名字：删掉的不会再回来，以后新加的套会补进去
+            let seeded = [];
+            try { seeded = JSON.parse(localStorage.getItem(SEEDED_KEY) || '[]'); } catch (e) { seeded = []; }
+            if (!Array.isArray(seeded)) seeded = [];
+            if (!seeded.length && localStorage.getItem(SEED_KEY)) seeded = FIRST_SIX.slice();
+            const todo = presets().filter(p => !seeded.includes(p.name));
+            if (!todo.length) return 0;
             if (!Array.isArray(db.bubbleCssPresets)) db.bubbleCssPresets = [];
             let added = 0;
-            presets().forEach(p => {
+            todo.forEach(p => {
                 if (!db.bubbleCssPresets.some(x => x && x.name === p.name)) { db.bubbleCssPresets.push(p); added++; }
             });
-            if (!added) { localStorage.setItem(SEED_KEY, String(Date.now())); return 0; }
+            const done = () => {
+                localStorage.setItem(SEEDED_KEY, JSON.stringify(seeded.concat(todo.map(p => p.name))));
+                if (!localStorage.getItem(SEED_KEY)) localStorage.setItem(SEED_KEY, String(Date.now()));
+            };
+            if (!added) { done(); return 0; }
             const ok = typeof saveGlobalSettings === 'function' ? await saveGlobalSettings(['bubbleCssPresets']) : false;
-            if (ok) localStorage.setItem(SEED_KEY, String(Date.now()));
+            if (ok) done();
             return ok ? added : false;
         } catch (e) {
             console.warn('[TG 预设] 放进列表失败', e);
