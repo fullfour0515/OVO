@@ -194,7 +194,7 @@ function setupStorageAnalysisScreen() {
     dbLogBox.id = 'storage-db-log';
     dbLogBox.style.cssText = 'margin-top:10px;font-size:12px;color:#555;';
     dbLogBox.innerHTML = '<summary style="cursor:pointer;font-weight:600;">最近的存盘记录</summary><div class="storage-db-log-list" style="margin-top:6px;line-height:1.6;white-space:pre-wrap;word-break:break-all;"></div>';
-    const dbLogNames = { 'save-slow': '存得慢', 'save-failed': '没存上', slow: '写得慢', stuck: '卡住了', reopen: '重开数据库', recovered: '重开后存上了', 'retry-failed': '重开后还是失败', 'reopen-failed': '重开数据库失败' };
+    const dbLogNames = { 'save-slow': '存得慢', 'save-failed': '没存上', slow: '写得慢', stuck: '卡住了', reopen: '重开数据库', recovered: '重开后存上了', 'retry-failed': '重开后还是失败', 'reopen-failed': '重开数据库失败', 'slow-wait': '存得很慢，接着等', 'slow-done': '慢慢存完了' };
     const renderDbLog = () => {
         let list = [];
         try { list = JSON.parse(localStorage.getItem('ovo_db_guard_log_v1') || '[]'); } catch (_) { list = []; }

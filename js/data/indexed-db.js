@@ -317,6 +317,7 @@ async function ovoReopenDb(reason = '') {
 }
 const ovoDbStuck = error => !!error && (error.name === 'DbTimeoutError' || error.name === 'DatabaseClosedError' || error.name === 'InvalidStateError'
     || /connection to indexed database server lost|database connection is closing|database has been closed|UnknownError/i.test(`${error.name} ${error.message}`));
+const ovoDbLongWrites = new Set();
 async function ovoDbGuard(run, label = '写本机数据库', timeoutMs = OVO_DB_WRITE_TIMEOUT_MS) {
     const attempt = ms => {
         let timer;
@@ -326,13 +327,47 @@ async function ovoDbGuard(run, label = '写本机数据库', timeoutMs = OVO_DB_
         ]).finally(() => clearTimeout(timer));
     };
     const startedAt = Date.now();
+    // 聊天记录很大时，存一次本来就要几十秒。以前 20 秒没存完就当卡死、关库重来，关库会把正在写的那次掐掉，
+    // 重来又是同样久，结果大聊天永远存不上。现在超时后先接着等同一次写入（不重发、不关库），
+    // 等到 graceMs 还没完才当真卡死，走原来的重开重试。
+    const graceMs = label === '保存聊天' ? 150000 : 0;
+    let first = null;
+    let markedLong = null;
+    const firstAttempt = ms => {
+        let timer;
+        if (!first) {
+            first = Promise.resolve().then(run);
+            // 聊天正在存时，别的小写入超时了也不许关库（关库会把这次掐掉），先等它存完
+            if (graceMs) { markedLong = first.catch(() => {}); ovoDbLongWrites.add(markedLong); markedLong.then(() => ovoDbLongWrites.delete(markedLong)); }
+        }
+        return Promise.race([
+            first,
+            new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`${label}超过 ${Math.round(ms / 1000)} 秒没反应`), { name: 'DbTimeoutError' })), ms); })
+        ]).finally(() => clearTimeout(timer));
+    };
     try {
-        const result = await attempt(timeoutMs);
+        let result;
+        try { result = await firstAttempt(timeoutMs); }
+        catch (error) {
+            if (!graceMs || error.name !== 'DbTimeoutError') throw error;
+            ovoDbLog('slow-wait', label, `${Math.round(timeoutMs / 1000)} 秒还没存完，接着等`);
+            try { result = await firstAttempt(graceMs); }
+            finally { ovoDbLongWrites.delete(markedLong); }
+            ovoDbLog('slow-done', label, `${Date.now() - startedAt}ms 存完了`);
+            return result;
+        }
         if (Date.now() - startedAt > 5000) ovoDbLog('slow', label, `${Date.now() - startedAt}ms`);
         return result;
     } catch (error) {
         if (!ovoDbStuck(error)) throw error;
         ovoDbLog('stuck', label, error.message);
+        // 有大聊天正在慢慢存：先等它，别关库（关库会把它掐掉）。等完再重试这一次
+        if (markedLong) ovoDbLongWrites.delete(markedLong); // 自己真卡死了，不再拦别人
+        if (ovoDbLongWrites.size && !graceMs) {
+            await Promise.race([Promise.all([...ovoDbLongWrites]), new Promise(resolve => setTimeout(resolve, 160000))]);
+            try { const result = await attempt(timeoutMs * 1.5); ovoDbLog('recovered', label, '等大聊天存完后'); return result; }
+            catch (retryError) { ovoDbLog('retry-failed', label, retryError.message); if (!ovoDbStuck(retryError)) throw retryError; }
+        }
         try { await Promise.race([ovoReopenDb(label), new Promise((_, reject) => setTimeout(() => reject(new Error('重开数据库也没反应')), 10000))]); }
         catch (reopenError) { ovoDbLog('reopen-failed', label, reopenError.message); throw Object.assign(new Error('本机数据库没反应，这次没存上。大退重进后再试。'), { name: 'DbTimeoutError' }); }
         try {
