@@ -82,10 +82,10 @@
             glassTail: 'flare', name: 'TG·雾蓝', desc: '蓝紫磨砂半透明，配冷色照片壁纸',
             bg: '#6f7d9e', bgImg: 'linear-gradient(170deg,#b3c2e2,#56637f)', pattern: 'rgba(255,255,255,0.08)',
             head: '#e8ecf5', headFg: '#222', sub: '#7f879a', accent: '#4a78c8',
-            out: 'rgba(168,190,246,0.38)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.88)',
-            inn: 'rgba(214,220,236,0.42)', innFg: '#1c1c1e', inMeta: 'rgba(255,255,255,0.92)',
+            out: 'rgba(168,190,246,0.42)', outFg: '#fff', outMeta: 'rgba(255,255,255,0.88)',
+            inn: 'rgba(214,220,236,0.46)', innFg: '#1c1c1e', inMeta: 'rgba(255,255,255,0.92)',
             bar: 'rgba(232,236,245,0.90)', field: '#ffffff', fieldFg: '#222', icon: '#7f879a',
-            pill: 'rgba(60,72,104,0.42)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 3px rgba(20,30,60,0.16)', blur: '3px',
+            pill: 'rgba(60,72,104,0.42)', pillFg: '#fff', line: 'rgba(0,0,0,0.08)', shadow: '0 1px 3px rgba(20,30,60,0.16)', blur: '5px',
             extra: S => `
 /* 雾蓝：双勾是蓝的；发出去的卡片按钮用蓝色，免得白底白字 */
 ${S}.show-timestamp .message-wrapper .message-bubble .message-time::after { color: #2b98c5; }
@@ -95,12 +95,12 @@ ${S} .message-wrapper.sent .receipt-bubble { --tg-card-btn: #4a78c8; }
 ${S} .message-wrapper.sent .message-bubble-row > .message-info { display: none !important; }
 ${S} .message-wrapper.received .message-bubble-row { align-items: flex-end !important; }
 ${S} .message-wrapper.received .message-bubble-row > .message-info {
-  align-self: flex-end !important; position: relative !important; width: 44px !important; min-width: 44px !important;
+  align-self: flex-end !important; position: relative !important; width: 38px !important; min-width: 38px !important;
   height: 0 !important; min-height: 0 !important; overflow: visible !important;
 }
 ${S} .message-wrapper.received .message-bubble-row > .message-info > .message-avatar {
   position: absolute !important; left: 0 !important; bottom: 0 !important; top: auto !important; margin: 0 !important;
-  width: 44px !important; height: 44px !important; border-radius: 50% !important;
+  width: 38px !important; height: 38px !important; border-radius: 50% !important;
 }
 ${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble-row > .message-info { visibility: hidden !important; }`
         },
@@ -233,7 +233,9 @@ ${S} .message-wrapper.received .message-bubble::before {
 ${S} .message-wrapper.sent:has(+ .message-wrapper.sent:not(.ovo-think-wrap)) .message-bubble::before,
 ${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble::before { display: none; }
 ${S} .message-wrapper.sent:has(+ .message-wrapper.sent:not(.ovo-think-wrap)) .message-bubble { border-bottom-right-radius: var(--tg-r-s) !important; }
-${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble { border-bottom-left-radius: var(--tg-r-s) !important; }${t.glassTail ? glassCss(S, 'sent', t.glassTail) + glassCss(S, 'received', t.glassTail) : ''}
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble { border-bottom-left-radius: var(--tg-r-s) !important; }${t.glassTail ? glassCss(S, 'sent', t.glassTail) + glassCss(S, 'received', t.glassTail) + `
+/* 尾巴贴着屏幕边，别让聊天页能左右拖 */
+${S} .message-area { overflow-x: hidden !important; overscroll-behavior-x: none; }` : ''}
 
 /* 时间放进气泡右下角（聊天设置里开了显示时间才有） */
 ${S}.show-timestamp .message-bubble .message-time {
@@ -413,7 +415,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665", "1h4atcg_68785"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736", "jd06pd_52856"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
