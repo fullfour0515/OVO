@@ -288,6 +288,7 @@ const performFullSave = async () => {
         return true;
     } catch (e) {
         console.error("saveData failed:", e);
+        ovoDbLog('save-failed', '整体保存', `${e?.name || ''} ${e?.message || ''}`);
         window.StorageSaveHealth.report(e, 'full');
         return false;
     }
@@ -449,6 +450,7 @@ const saveGlobalSettings = async (keys) => {
         return true;
     } catch (e) {
         console.error("saveGlobalSettings failed:", e);
+        ovoDbLog('save-failed', '保存设置', `${e?.name || ''} ${e?.message || ''}`);
         window.StorageSaveHealth.report(e, 'settings');
         return false;
     }
