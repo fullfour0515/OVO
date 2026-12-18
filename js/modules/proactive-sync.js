@@ -168,8 +168,17 @@
         } catch (error) { capturedRequest = null; requestSkipReason = '接上回复时出错：' + error.message; }
     }
 
-    async function syncRequest(lastMessageAt, override) {
+    // 几份上传按先后排队：晚发的不会被早发的盖住（服务器只认最后到的那份）
+    let uploadChain = Promise.resolve();
+    function syncRequest(lastMessageAt, override) {
         const item = override || capturedRequest;
+        // 先记下「最新传的是哪份」，她紧接着翻版本时照着这份改，不用等上一份传完
+        if (item && item.json2) uploadedRequest = item.capturedAt === 1 ? null : { ...item, lastMessageAt };
+        const run = uploadChain.then(() => sendRequest(lastMessageAt, item));
+        uploadChain = run.catch(() => {});
+        return run;
+    }
+    async function sendRequest(lastMessageAt, item) {
         if (requestRouteMissing) { note('request', false, '服务器没有 /sync-request 这个口（返回 404），这次打开 OVO 不再传'); return; }
         if (!item || !item.json2) { note('request', false, requestSkipReason || '这轮没有可传的原样请求'); return; }
         const s = settings();
@@ -210,8 +219,7 @@
         }
         note('request', true, size);
         if (capturedRequest === item) capturedRequest = null; // 传上去了就不留在 capturedRequest 里
-        // 留一份传上去的，她回头删改消息时照着改了再传（只在内存里，刷新页面就没了）
-        uploadedRequest = item.json2 ? { ...item, lastMessageAt } : null;
+        // 传上去的那份在排队时已经记进 uploadedRequest，她回头删改消息时照着改了再传（只在内存里，刷新页面就没了）
     }
 
     // 每次回复完成时调用：把这次回复接到快照后面，同步上去
@@ -374,18 +382,36 @@
             const at = Math.min(Date.now(), lastUserAt(chat) || Date.now());
             let patched = null;
             const touched = [...removed, ...edited].filter(id => old.has(id) && (removed.includes(id) || old.get(id) !== newText.get(id)));
-            if (!touched.length || requestRouteMissing) return; // 改的都是不进上下文的（思考、隐藏的），原样请求不用动
+            // 新冒出来的（翻回旧版本、重回后换上的那几条）：原样请求里没有，得补上
+            const added = (lines || []).map((l, i) => ({ ...l, i })).filter(l => l.id && !old.has(l.id) && l.text);
+            if ((!touched.length && !added.length) || requestRouteMissing) return; // 改的都是不进上下文的（思考、隐藏的），原样请求不用动
             if (uploadedRequest && uploadedRequest.chatId === chatId) {
                 try {
                     const body = JSON.parse(uploadedRequest.json2);
                     const ok = removed.every(id => !old.has(id) || replaceInBody(body, old.get(id), ''))
                         && edited.every(id => !old.has(id) || !newText.has(id) || old.get(id) === newText.get(id) || replaceInBody(body, old.get(id), newText.get(id)));
-                    if (ok) patched = { ...uploadedRequest, json2: JSON.stringify(body) };
+                    // 补新冒出来的：只认接在最后、全是他说的那种（翻版本就是这样），别的情况对不上就作废
+                    let addOk = true;
+                    if (ok && added.length) {
+                        const firstAdded = added[0].i;
+                        const tailOnly = added.every((l, k) => l.i === firstAdded + k) && firstAdded + added.length === lines.length;
+                        if (!tailOnly || added.some(l => l.role !== 'assistant') || !Array.isArray(body.messages) || !body.messages.length) addOk = false;
+                        else {
+                            const text = added.map(l => l.text).join('\n');
+                            const last = body.messages[body.messages.length - 1];
+                            if (last && last.role === 'assistant') {
+                                if (typeof last.content === 'string') last.content = last.content ? last.content + '\n' + text : text;
+                                else if (Array.isArray(last.content)) last.content.push({ type: 'text', text });
+                                else addOk = false;
+                            } else body.messages.push({ role: 'assistant', content: [{ type: 'text', text }] });
+                        }
+                    }
+                    if (ok && addOk) patched = { ...uploadedRequest, json2: JSON.stringify(body) };
                 } catch (_) { patched = null; }
             }
             const item = patched || { chatId, capturedAt: 1, json2: JSON.stringify({ messages: [] }) };
             syncRequest(at, item)
-                .then(() => { note('request', true, patched ? `${what}，原样请求跟着改了` : `${what}，原样请求对不上，已作废，主动消息改用快照`); if (!patched) uploadedRequest = null; })
+                .then(() => { note('request', true, patched ? `${what}，原样请求跟着改了` : `${what}，原样请求对不上，已作废，主动消息改用快照`); })
                 .catch(error => console.warn('[OvoProactive]', error.message));
         } catch (error) {
             console.warn('[OvoProactive] 跟着删改失败', error.message);
