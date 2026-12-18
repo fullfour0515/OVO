@@ -1,11 +1,11 @@
 // --- 轮数刻度线 ---
-// 私聊里从最新往上数，每 50 轮画一根淡桃粉的细线，中间写 50 / 100 / 150 / 200 / 250。
+// 私聊里从最新往上数，每 50 轮画一根淡桃粉的细线，中间写 50 / 100 / … / 450。
 // 轮的数法和计数板「上下文轮数」一样：同一边连着发的算一轮，你发一轮、他回一轮；思考、动态旁白不算。
 // 只是界面上的线：不进聊天记录、不进上下文、不保存，换聊天或重画时按当时的记录重新算。
 (function () {
     'use strict';
 
-    const MARKS = [50, 100, 150, 200, 250];
+    const MARKS = [50, 100, 150, 200, 250, 300, 350, 400, 450];
     const CLS = 'ovo-turn-mark';
 
     const counted = m => m && !m.isThinking && !m.isMomentsActivity && !m.isUserNicknameNotice && (m.role === 'user' || m.role === 'assistant');
