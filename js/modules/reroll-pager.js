@@ -10,7 +10,8 @@
 
     const clone = value => JSON.parse(JSON.stringify(value));
     const isTurnStart = m => m && (m.role === 'user' || (m.isNodeBoundary && m.nodeAction === 'start'));
-    const hasReply = list => list.some(m => m && m.role === 'assistant' && !m.isThinking);
+    // 停在思考一半的那次也算一版（只有想到一半的思考，没有正文）
+    const hasReply = list => list.some(m => m && m.role === 'assistant' && (!m.isThinking || m.stoppedPartial));
 
     function currentChat() {
         if (typeof db === 'undefined' || typeof currentChatId === 'undefined' || !currentChatId) return null;
@@ -37,6 +38,20 @@
         } catch (error) {
             console.warn('[OvoReroll] 保存旧版本失败', error);
         }
+    }
+
+    // 停在思考一半后直接点「回复」（不是重回）：先把那段半截思考收成一版，新回复占下一个位置
+    function stashStopped(chat) {
+        const history = chat && chat.history;
+        if (!Array.isArray(history)) return false;
+        let start = -1;
+        for (let i = history.length - 1; i >= 0; i--) if (isTurnStart(history[i])) { start = i; break; }
+        if (start < 0) return false;
+        const live = history.slice(start + 1);
+        if (!live.length || !live.every(m => m && m.stoppedPartial)) return false;
+        beforeRegenerate(chat, start);
+        history.splice(start + 1);
+        return true;
     }
 
     // 编辑他的某条回复：编辑前把这一轮原样存成一版，编辑后的成为新的一版（排在最后）。
@@ -550,7 +565,7 @@
         if (screen) new MutationObserver(() => { if (on && !screen.classList.contains('active')) toggle(); }).observe(screen, { attributes: true, attributeFilter: ['class'] });
     }
 
-    window.OvoRerollPager = { beforeRegenerate, captureForEdit, keepOriginalOnEdit, undoKeepOriginal, turns, switchTo, toggle, decorate, flushSave };
+    window.OvoRerollPager = { beforeRegenerate, stashStopped, captureForEdit, keepOriginalOnEdit, undoKeepOriginal, turns, switchTo, toggle, decorate, flushSave };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
 })();

@@ -799,6 +799,14 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
         if (!isBackground) showToast('此会话正在整理状态栏数据，请在操作完成后再调用');
         return;
     }
+    // 上一次停在思考一半、这次直接点回复：那段半截思考先收进翻页器，算单独一版
+    if (!isBackground && !isSummary && !replyOptions.memberTask && !replyOptions.workingChat && window.OvoRerollPager?.stashStopped) {
+        try {
+            if (window.OvoRerollPager.stashStopped(chat) && typeof currentChatId !== 'undefined' && currentChatId === chatId && currentChatType === chatType && typeof renderMessages === 'function') {
+                renderMessages(false, true);
+            }
+        } catch (stashError) { console.warn('[OvoReroll] 收起半截思考失败', stashError); }
+    }
     if (!isBackground && !replyOptions.memberTask) {
         currentReplyAbortController = new AbortController();
         requestAbortController = currentReplyAbortController;
@@ -1642,6 +1650,36 @@ async function getAiReply(chatId, chatType, isBackground = false, isSummary = fa
                     return true;
                 } catch (keepError) {
                     console.warn('[Reply] 停下后保留半截回复失败:', keepError);
+                }
+            } else {
+                // 只想了一半、正文还没出：把想到一半的这段留成这一版，翻页器里也算一个版本
+                const tagged = partialText.match(/<(thinking|think)>([\s\S]*?)(?:<\/\1>|$)/i);
+                const thought = (partialReasoning.trim() || (tagged ? tagged[2] : '')).trim();
+                if (thought && Array.isArray(chat.history)) {
+                    try {
+                        const thinkingMsg = {
+                            id: `msg_${Date.now()}_${Math.random()}`,
+                            role: 'assistant',
+                            content: `<thinking>${thought}</thinking>`,
+                            timestamp: Date.now(),
+                            isThinking: true,
+                            isContextDisabled: true,
+                            thinkingDisplay: chat._cotDisplayMode || '',
+                            stoppedPartial: true,
+                            ...(window.OvoThinkingLive ? window.OvoThinkingLive.takeMeta(chatId) : {})
+                        };
+                        if (replyTask) thinkingMsg.replyRequestId = replyTask.id;
+                        chat.history.push(thinkingMsg);
+                        if (typeof currentChatId !== 'undefined' && currentChatId === chatId && currentChatType === chatType && typeof addMessageBubble === 'function') {
+                            addMessageBubble(thinkingMsg, chatId, chatType);
+                        }
+                        traceStage('停下了，把想到一半的留下');
+                        await persistTargetChat();
+                        if (typeof showToast === 'function') showToast('已停下，想到一半的这段留着');
+                        return true;
+                    } catch (keepError) {
+                        console.warn('[Reply] 停下后保留半截思考失败:', keepError);
+                    }
                 }
             }
         }
