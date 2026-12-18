@@ -1,5 +1,5 @@
 // 总结间：单独开出去的一个对话框，专门做总结。
-// 拼接只有：人设 + 勾选的世界书 + 一条气泡格式规则（系统）→ 最近上下文（从起点起）→ 总结规则（最后一条）。
+// 拼接只有：人设 + 勾选的世界书 + 勾选的魔法屋条目 + 一条气泡格式规则（系统）→ 最近上下文（从起点起）→ 总结规则（最后一条）。
 // 不挂工具、不挂任何功能说明。思考可见、token 可见、可以 reroll、可以翻版本。
 (function () {
     'use strict';
@@ -30,6 +30,7 @@
         const r = chat.summaryRoom;
         if (typeof r.rules !== 'string') r.rules = DEFAULT_RULES;
         if (!Array.isArray(r.excludedBooks)) r.excludedBooks = [];
+        if (!Array.isArray(r.includedPrompts)) r.includedPrompts = [];
         if (!Array.isArray(r.versions)) r.versions = [];
         if (typeof r.thinking !== 'boolean') r.thinking = true;
         if (!Number.isInteger(r.index) || r.index < 0 || r.index >= r.versions.length) r.index = Math.max(0, r.versions.length - 1);
@@ -50,6 +51,18 @@
         });
     }
 
+    // 魔法屋里聊天时正在用的条目（照聊天时一样展开变量），默认都不挂，勾上才发
+    function promptEntries(chat) {
+        try {
+            const result = window.PromptStudio && window.PromptStudio.compile(chat, { preview: true });
+            if (!result || !Array.isArray(result.details)) return [];
+            return result.details.filter(entry => entry && entry.active && entry.text && entry.id !== 'capability.character-profile');
+        } catch (error) {
+            console.warn('[SummaryRoom] 读魔法屋条目失败', error);
+            return [];
+        }
+    }
+
     function contextInfo(chat) {
         const history = typeof getChatRequestHistory === 'function' ? getChatRequestHistory(chat, 'private') : [];
         const fromStart = !!window.OvoCacheMode && window.OvoCacheMode.contextStartIndex(chat) >= 0;
@@ -63,6 +76,8 @@
         if (chat.myPersona) parts.push(`【${chat.myName || '我'}的人设】\n${chat.myPersona}`);
         const books = worldBookEntries(chat).filter(entry => !r.excludedBooks.includes(entry.id) && entry.content);
         if (books.length) parts.push(`【世界书】\n${books.map(entry => entry.content).join('\n\n')}`);
+        const prompts = r.includedPrompts.length ? promptEntries(chat).filter(entry => r.includedPrompts.includes(entry.id)) : [];
+        prompts.forEach(entry => parts.push(entry.text));
         parts.push(`【输出格式】\n把整份总结放进一个气泡里输出，只用这一种格式，不要拆成多个：[${chat.realName}的消息：{消息内容}]\n气泡里可以分段换行。`);
         return parts.join('\n\n');
     }
@@ -360,6 +375,8 @@
         const r = room(chat);
         const { history, fromStart } = contextInfo(chat);
         const books = worldBookEntries(chat);
+        const prompts = promptEntries(chat);
+        const promptCount = prompts.filter(entry => r.includedPrompts.includes(entry.id)).length;
         const busy = generating && generating.chatId === chat.id;
         const version = r.versions[r.index];
         const title = screen.querySelector('.title');
@@ -367,11 +384,15 @@
 
         const setup = `
             <details class="sr-card sr-setup" ${r.versions.length ? '' : 'open'}>
-                <summary>拼接设置 <span class="sr-muted">人设 + ${books.length - books.filter(b => r.excludedBooks.includes(b.id)).length} 本世界书 + ${history.length} 条上下文 + 总结规则</span></summary>
+                <summary>拼接设置 <span class="sr-muted">人设 + ${books.length - books.filter(b => r.excludedBooks.includes(b.id)).length} 本世界书${promptCount ? ` + ${promptCount} 个魔法屋条目` : ''} + ${history.length} 条上下文 + 总结规则</span></summary>
                 <div class="sr-row sr-muted">上下文：${fromStart ? `从起点起 ${history.length} 条` : `最近 ${history.length} 条（没设起点，按记忆条数）`}</div>
                 <div class="sr-label">世界书（取消勾选就不挂）</div>
                 <div class="sr-books">${books.length ? books.map(b => `
                     <label class="sr-book"><input type="checkbox" data-sr-book="${esc(b.id)}" ${r.excludedBooks.includes(b.id) ? '' : 'checked'}><span>${esc(b.name)}</span><em>${esc(b.origin)}·${esc(b.reason)}</em></label>`).join('') : '<div class="sr-muted">没有挂载的世界书</div>'}
+                </div>
+                <div class="sr-label">魔法屋条目（勾上才挂，内容和聊天时一样）</div>
+                <div class="sr-books">${prompts.length ? prompts.map(entry => `
+                    <label class="sr-book"><input type="checkbox" data-sr-prompt="${esc(entry.id)}" ${r.includedPrompts.includes(entry.id) ? 'checked' : ''}><span>${esc(entry.name)}</span><em>约 ${fmt(entry.text.length)} 字</em></label>`).join('') : '<div class="sr-muted">魔法屋没有在用的条目</div>'}
                 </div>
                 <div class="sr-label">总结规则（最后一条发给他）<button type="button" class="sr-link" data-sr-reset-rules>恢复默认</button></div>
                 <textarea class="sr-rules" data-sr-rules rows="7">${esc(r.rules)}</textarea>
@@ -518,6 +539,10 @@
             if (t.matches('[data-sr-book]')) {
                 const id = t.dataset.srBook;
                 r.excludedBooks = t.checked ? r.excludedBooks.filter(x => x !== id) : [...new Set([...r.excludedBooks, id])];
+                await saveCharacter(chat.id); render();
+            } else if (t.matches('[data-sr-prompt]')) {
+                const id = t.dataset.srPrompt;
+                r.includedPrompts = t.checked ? [...new Set([...r.includedPrompts, id])] : r.includedPrompts.filter(x => x !== id);
                 await saveCharacter(chat.id); render();
             } else if (t.matches('[data-sr-rules]')) {
                 r.rules = t.value; await saveCharacter(chat.id);
