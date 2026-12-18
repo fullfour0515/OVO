@@ -1865,6 +1865,11 @@
     line-height: 1.2;
 }
 
+/* 底栏「重回」快捷键：默认不显示，主题自己打开 */
+#quick-regenerate-btn {
+    display: none !important;
+}
+
 /* 扩展面板 */
 #chat-expansion-panel {
     position: static;
