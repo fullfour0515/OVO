@@ -236,7 +236,7 @@ body.night-mode-active .ovo-think-box::before {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     padding: 6px 18px 26px;
-    /* 字号按卡片宽度算：一行大约 34 个字 */
+    /* 字号按卡片宽度算：一行大约 31 个字（比 kelivo 大一号） */
     container-type: inline-size;
 }
 
@@ -263,8 +263,8 @@ body.night-mode-active .ovo-think-box::before {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
-    font-size: 11px;
-    font-size: clamp(10px, calc(100cqw / 34.5), 15px);
+    font-size: 12px;
+    font-size: clamp(11px, calc(100cqw / 31), 16px);
     line-height: 1.62;
     letter-spacing: 0;
     color: #2c2c2e;
