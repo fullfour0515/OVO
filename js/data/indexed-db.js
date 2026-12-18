@@ -404,6 +404,7 @@ const saveSingleChatRecord = async (table, collection, id, queueMap, label) => {
                 if (took > 2000) ovoDbLog('save-slow', record.remarkName || record.name || id, `${took}ms，${(record.history || []).length} 条`);
             } while (state.requested);
             window.ChatTokenStats?.changed(id, table === dexieDB.groups ? 'group' : 'private');
+            if (table !== dexieDB.groups) { try { window.OvoProactive?.historySaved(id); } catch (_) { /* 主动消息跟不上不影响保存 */ } }
             window.StorageSaveHealth.success((table === dexieDB.groups ? 'group:' : 'private:') + id);
             return true;
         } catch (error) {

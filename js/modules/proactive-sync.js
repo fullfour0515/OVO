@@ -137,6 +137,7 @@
     // 服务器发主动消息时在末尾加一条提示就行，前面整段和聊天时一模一样，能读一小时缓存。
     // 只存请求体，不存请求头和请求地址（地址里可能带 key），发去哪由服务器自己配。
     let capturedRequest = null;
+    let uploadedRequest = null;
     let requestRouteMissing = false;
 
     function captureRequest(chat, info) {
@@ -167,8 +168,8 @@
         } catch (error) { capturedRequest = null; requestSkipReason = '接上回复时出错：' + error.message; }
     }
 
-    async function syncRequest(lastMessageAt) {
-        const item = capturedRequest;
+    async function syncRequest(lastMessageAt, override) {
+        const item = override || capturedRequest;
         if (requestRouteMissing) { note('request', false, '服务器没有 /sync-request 这个口（返回 404），这次打开 OVO 不再传'); return; }
         if (!item || !item.json2) { note('request', false, requestSkipReason || '这轮没有可传的原样请求'); return; }
         const s = settings();
@@ -208,7 +209,9 @@
             throw new Error(`原样请求同步失败：${reason}`);
         }
         note('request', true, size);
-        if (capturedRequest === item) capturedRequest = null; // 传上去了就不留在内存里
+        if (capturedRequest === item) capturedRequest = null; // 传上去了就不留在 capturedRequest 里
+        // 留一份传上去的，她回头删改消息时照着改了再传（只在内存里，刷新页面就没了）
+        uploadedRequest = item.json2 ? { ...item, lastMessageAt } : null;
     }
 
     // 每次回复完成时调用：把这次回复接到快照后面，同步上去
@@ -228,6 +231,7 @@
         sync().then(() => note('snapshot', true, `${count} 条`))
             .catch(error => { note('snapshot', false, error.name === 'AbortError' ? '15 秒没传完，超时了' : error.message); console.warn('[OvoProactive] 同步失败', error.message); });
         syncRequest(Math.min(Date.now(), captured.lastUserAt || Date.now())).catch(error => console.warn('[OvoProactive]', error.message));
+        remember(chat);
     }
 
     function sync() {
@@ -279,6 +283,112 @@
             touchTimer = setTimeout(flushTouches, 1500);
         } catch (error) {
             console.warn('[OvoProactive] 记录发送失败', error.message);
+        }
+    }
+
+    // ---------- 删改消息以后跟着改 ----------
+    // 快照和原样请求都是他回完那一刻拍的。之后她删掉或改了某条消息，服务器手上还是旧的，
+    // 主动消息就会接着一句已经不在聊天里的话说。存聊天时对一下：拍快照时在的消息少了或变了，
+    // 快照按现在的聊天记录重拼一份；原样请求把那几句删掉或换掉再传；对不上就让服务器那份作废，改走快照。
+    let known = null;   // { chatId, sigs: Map(id → 内容), lines: Map(id → 发给模型时的那段文字) }
+    let fixTimer = null;
+    function sigOf(m) {
+        const parts = Array.isArray(m.parts) ? m.parts.map(p => p && (p.type === 'text' || p.type === 'html') ? p.text || '' : p && p.type || '').join('\u0001') : '';
+        return JSON.stringify([m.role, textOf(m.content), parts, !!m.isHidden, !!m.excludeFromContext, !!m.isContextDisabled]);
+    }
+    function serializedLines(chat) {
+        if (typeof getChatRequestHistory !== 'function' || typeof serializeChatHistoryMessages !== 'function') return null;
+        const slice = getChatRequestHistory(chat, 'private');
+        const out = serializeChatHistoryMessages(chat, 'private', slice, {}, {}, false);
+        if (out.length !== slice.length) return null;
+        return slice.map((m, i) => ({ id: m && m.id, role: out[i].role, text: textOf(out[i].content) }));
+    }
+    function remember(chat) {
+        try {
+            const lines = serializedLines(chat);
+            known = {
+                chatId: chat.id,
+                sigs: new Map((chat.history || []).filter(m => m && m.id).map(m => [m.id, sigOf(m)])),
+                lines: new Map((lines || []).filter(l => l.id).map(l => [l.id, l.text]))
+            };
+        } catch (error) { known = null; console.warn('[OvoProactive] 记快照对应的消息失败', error.message); }
+    }
+    // 在请求体里把 from 换成 to（to 为空就是删掉），从最后一条往前找，连带去掉多出来的换行
+    function replaceInBody(body, from, to) {
+        if (!from) return false;
+        const variants = to ? [[from, to]] : [[from + '\n\n', ''], ['\n\n' + from, ''], [from + '\n', ''], ['\n' + from, ''], [from, '']];
+        const msgs = body.messages || [];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+            const m = msgs[i];
+            const blocks = typeof m.content === 'string' ? null : Array.isArray(m.content) ? m.content : [];
+            const texts = blocks ? blocks.filter(b => b && b.type === 'text' && typeof b.text === 'string') : [m];
+            const key = blocks ? 'text' : 'content';
+            for (let j = texts.length - 1; j >= 0; j--) {
+                const holder = texts[j];
+                const pair = variants.find(([f]) => holder[key].includes(f));
+                if (!pair) continue;
+                const at = holder[key].lastIndexOf(pair[0]);
+                holder[key] = holder[key].slice(0, at) + pair[1] + holder[key].slice(at + pair[0].length);
+                if (!to && !holder[key].trim()) {
+                    if (blocks) blocks.splice(blocks.indexOf(holder), 1);
+                    if (!blocks || !blocks.some(b => b && b.type !== 'text' || (b && b.text && b.text.trim()))) msgs.splice(i, 1);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    function historySaved(chatId) {
+        if (!known || known.chatId !== chatId || !ready()) return;
+        clearTimeout(fixTimer);
+        fixTimer = setTimeout(() => followEdits(chatId), 800);
+    }
+    function followEdits(chatId) {
+        try {
+            const chat = privateChats().find(c => c.id === chatId);
+            if (!chat || !known || known.chatId !== chatId || !isTarget(chat)) return;
+            const now = new Map((chat.history || []).filter(m => m && m.id).map(m => [m.id, m]));
+            const removed = [], edited = [];
+            for (const [id, sig] of known.sigs) {
+                const m = now.get(id);
+                if (!m) removed.push(id);
+                else if (sigOf(m) !== sig) edited.push(id);
+            }
+            if (!removed.length && !edited.length) return;
+            const lines = serializedLines(chat);
+            const newText = new Map((lines || []).map(l => [l.id, l.text]));
+            const old = known.lines;
+            remember(chat);
+            const what = `${removed.length ? `删了 ${removed.length} 条` : ''}${removed.length && edited.length ? '、' : ''}${edited.length ? `改了 ${edited.length} 条` : ''}`;
+            // 快照：按现在的聊天记录整份重拼，系统提示词用原来那份
+            if (captured && captured.chatId === chatId && lines) {
+                captured.messages = lines.map(l => ({ role: l.role === 'assistant' ? 'assistant' : 'user', content: l.text })).filter(m => m.content).slice(-400);
+                captured.lastUserAt = lastUserAt(chat);
+                const count = captured.messages.length;
+                sync().then(() => note('snapshot', true, `${what}，快照跟着重拼了（${count} 条）`))
+                    .catch(error => note('snapshot', false, `${what}，重拼的快照没传上去：${error.message}`));
+            } else {
+                note('snapshot', false, `${what}，但这次打开 OVO 以后还没拍过快照，下一轮他回完才会更新`);
+            }
+            // 原样请求：照着改；改不了就作废，服务器会改用上面那份快照
+            const at = Math.min(Date.now(), lastUserAt(chat) || Date.now());
+            let patched = null;
+            const touched = [...removed, ...edited].filter(id => old.has(id) && (removed.includes(id) || old.get(id) !== newText.get(id)));
+            if (!touched.length || requestRouteMissing) return; // 改的都是不进上下文的（思考、隐藏的），原样请求不用动
+            if (uploadedRequest && uploadedRequest.chatId === chatId) {
+                try {
+                    const body = JSON.parse(uploadedRequest.json2);
+                    const ok = removed.every(id => !old.has(id) || replaceInBody(body, old.get(id), ''))
+                        && edited.every(id => !old.has(id) || !newText.has(id) || old.get(id) === newText.get(id) || replaceInBody(body, old.get(id), newText.get(id)));
+                    if (ok) patched = { ...uploadedRequest, json2: JSON.stringify(body) };
+                } catch (_) { patched = null; }
+            }
+            const item = patched || { chatId, capturedAt: 1, json2: JSON.stringify({ messages: [] }) };
+            syncRequest(at, item)
+                .then(() => { note('request', true, patched ? `${what}，原样请求跟着改了` : `${what}，原样请求对不上，已作废，主动消息改用快照`); if (!patched) uploadedRequest = null; })
+                .catch(error => console.warn('[OvoProactive]', error.message));
+        } catch (error) {
+            console.warn('[OvoProactive] 跟着删改失败', error.message);
         }
     }
 
@@ -631,5 +741,5 @@
         return sync().then(() => { if (next.enabled) onVisible(); return true; });
     }
 
-    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, userSent, pullInbox, settings, patch };
+    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, userSent, pullInbox, settings, patch, historySaved };
 })();
