@@ -403,6 +403,8 @@ const TTSSettings = {
                 ? Math.min(1.2, Math.max(0.7, parseFloat(speedInput?.value) || 1))
                 : Math.min(2, Math.max(0.5, parseFloat(speedInput?.value) || 1));
             chat.ttsConfig.chatTtsEnabled = chatTtsEnabledInput?.checked || false;
+            const autoPlayInput = document.getElementById('setting-chat-tts-autoplay');
+            if (autoPlayInput) chat.ttsConfig.autoPlayVoice = autoPlayInput.checked;
 
             const userLanguageSelect = document.getElementById('setting-user-tts-language');
             const userCustomVoiceIdInput = document.getElementById('setting-user-custom-voice-id');
@@ -445,6 +447,8 @@ const TTSSettings = {
             }
             const chatTtsEnabledInput = document.getElementById('setting-chat-tts-enabled');
             if (chatTtsEnabledInput) chatTtsEnabledInput.checked = (chat.ttsConfig && chat.ttsConfig.chatTtsEnabled) || false;
+            const autoPlayInput = document.getElementById('setting-chat-tts-autoplay');
+            if (autoPlayInput) autoPlayInput.checked = !!(chat.ttsConfig && chat.ttsConfig.autoPlayVoice);
             const speedInput = document.getElementById('setting-tts-speed');
             const speedValueSpan = document.getElementById('setting-tts-speed-value');
             const charSpeed = chat.ttsConfig?.[fish ? 'fishSpeed' : eleven ? 'elevenSpeed' : 'speed'] ?? 1;

@@ -661,6 +661,13 @@ const TTSService = {
         };
     },
 
+    // 只清掉还没轮到的排队（她手动点了别的语音时用），正在合成的不打断，合成好的照样进缓存
+    cancelQueue: function() {
+        this.queueGeneration++;
+        this.playQueue = [];
+        this.isPlaying = false;
+    },
+
     // 停止播放（清空队列，离开聊天时调用）
     stop: function() {
         this.playbackGeneration++;
@@ -742,6 +749,8 @@ const TTSService = {
 
         const item = { text, voiceId, language: language || 'auto', forUser, options };
         if (this.isPlaying) {
+            // 前一条还在播：这条先去合成，轮到它时直接放（同一句不会重复请求）
+            this.synthesize(text, voiceId, language || 'auto', options).catch(() => {});
             this.playQueue.push(item);
             return;
         }

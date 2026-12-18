@@ -225,6 +225,8 @@ function addMessageBubble(message, targetChatId, targetChatType) {
         return; 
     }
 
+    if (targetChatType === 'private' && !isThinkingOnly) window.OvoVoiceAutoplay?.onMessage(message, targetChatId);
+
     // 从聊天地图跳到很早的一页后，屏幕底下不是最新消息。来了新消息先翻回最新一页，
     // 再去掉这一页里已经画出来的这条（下面会按原来的方式再加一次，带上它自己的时间分隔）。
     if (typeof currentPage !== 'undefined' && currentPage > 1) {

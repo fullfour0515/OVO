@@ -567,6 +567,9 @@ function setupChatRoom() {
                         return;
                     }
 
+                    // 手动点了一条：自动播放还没轮到的那几条不再接着放，免得把这条顶掉
+                    if (svc.cancelQueue) svc.cancelQueue();
+                    if (window.OvoVoiceAutoplay) window.OvoVoiceAutoplay.suppressed = true;
                     const opts = playKey ? { playKey: playKey } : {};
                     if (isUserMsg) {
                         if (svc && MinimaxTTSService.isUserConfigured && MinimaxTTSService.isUserConfigured() && typeof VoiceSelector !== 'undefined' && currentChatId) {
@@ -1347,3 +1350,55 @@ async function deleteSelectedStatusSlides() {
         }).observe(area);
     }
 })();
+
+// 他的语音消息自动播放：聊天设置 → 语音设置 →「新语音自动播放」
+// 只管人在这个聊天页面时新来的语音；回复一解析完就开始合成，后面几条边播边准备
+// 主动消息也走 handleAiReplyContent 之外的路，不会先预合成，但出现时照样排队播
+window.OvoVoiceAutoplay = {
+    _setup(chatId) {
+        const svc = typeof MinimaxTTSService !== 'undefined' ? MinimaxTTSService : null;
+        if (!svc || typeof db === 'undefined' || !db.characters || typeof VoiceSelector === 'undefined') return null;
+        const chat = db.characters.find(c => c.id === chatId);
+        const tc = chat && chat.ttsConfig;
+        if (!tc || !tc.chatTtsEnabled || !tc.autoPlayVoice) return null;
+        if (!svc.config.enabled || !svc.isConfigured()) return null;
+        const voice = VoiceSelector.getVoiceConfig(chatId);
+        if (!voice || !voice.voiceId) return null;
+        return { svc, voice };
+    },
+    _text(content) {
+        return typeof content === 'string' && typeof extractVoiceMessageText === 'function' ? extractVoiceMessageText(content) : null;
+    },
+    // 回复刚解析出来、还没一条条冒出来时调用：先把语音都去合成
+    prefetch(chatId, contents) {
+        this.suppressed = false; // 新的一轮回复：又可以自动播了
+        try {
+            if (window.__ovoProactivePulling) return;
+            const setup = this._setup(chatId);
+            if (!setup) return;
+            const { svc, voice } = setup;
+            for (const content of contents) {
+                const text = this._text(content);
+                if (text) svc.synthesize(text, voice.voiceId, voice.language || 'auto', { speed: voice.speed }).catch(() => {});
+            }
+        } catch (err) {
+            console.warn('[VoiceAutoplay] 预先合成失败:', err);
+        }
+    },
+    // 一条他的消息出现在屏幕上时调用：是语音就排队播
+    onMessage(message, chatId) {
+        try {
+            // 她这轮手动点过别的语音，这一轮剩下的就不自动播了，免得把她点的那条顶掉
+            if (this.suppressed || !message || message.role === 'user' || message.senderId === 'user_me' || window.__ovoProactivePulling) return;
+            const text = this._text(message.content);
+            if (!text) return;
+            const setup = this._setup(chatId);
+            if (!setup) return;
+            const { svc, voice } = setup;
+            svc.synthesizeAndPlayQueued(text, voice.voiceId, voice.language || 'auto', { speed: voice.speed, playKey: message.id });
+        } catch (err) {
+            console.warn('[VoiceAutoplay] 自动播放失败:', err);
+        }
+    }
+};
+

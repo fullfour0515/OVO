@@ -352,6 +352,14 @@ async function handleAiReplyContent(fullResponse, chat, targetChatId, targetChat
             if (plainMode && chat.realName) messages.forEach(item => { if (item.type === 'text') item.content = item.content.replace(/^\[unknown的消息[：:]/, `[${chat.realName}的消息：`); });
         }
 
+        // 他回的语音先去合成，冒出来时差不多就能直接放
+        if (targetChatType === 'private' && !isBackground && currentChatId === targetChatId && window.OvoVoiceAutoplay) {
+            window.OvoVoiceAutoplay.prefetch(targetChatId, messages.map(item => {
+                const raw = String(item.content || '').trim();
+                return typeof applyRegexFilter === 'function' ? applyRegexFilter(raw, targetChatId) : raw;
+            }));
+        }
+
         let firstMessageProcessed = false;
 
         for (const item of messages) {
