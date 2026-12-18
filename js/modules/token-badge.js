@@ -171,9 +171,12 @@
         const actual = lastRound ? lastRound.input : (s.estimated ? null : s.input);
         const media = items.filter(d => d.key === 'media').reduce((n, d) => n + d.value, 0);
         const text = items.filter(d => d.key !== 'media').reduce((n, d) => n + d.value, 0);
-        const scaled = actual != null && actual > media && text > 0;
-        const factor = scaled ? (actual - media) / text : 1;
-        const value = d => d.key === 'media' ? d.value : Math.round(d.value * factor);
+        // 世界书条目是逐条按词符算的，她核对过是准的，这一项不摊；实际输入多出来的差额只摊到其余文字上
+        const wbRaw = items.filter(d => d.key === 'worldBook').reduce((n, d) => n + d.value, 0);
+        const others = text - wbRaw;
+        const scaled = actual != null && actual > media + wbRaw && others > 0;
+        const factor = scaled ? (actual - media - wbRaw) / others : 1;
+        const value = d => d.key === 'media' || d.key === 'worldBook' ? d.value : Math.round(d.value * factor);
         const sum = key => items.filter(d => d.key === key).reduce((n, d) => n + value(d), 0);
         const rows = PINNED.map(([key, name]) => ({ key, name, value: sum(key) }));
         const old = sum('tools');
@@ -189,7 +192,7 @@
         const cls = all.map(d => d.value > 0 ? `c${Math.min(shade++, 7)}` : '');
         const pct = v => v ? ` · ${Math.max(1, Math.round(v / total * 100))}%` : '';
         const label = d => d.key === 'media' && s.mediaCount ? `${d.name} ${s.mediaCount} 个` : d.name;
-        const note = scaled ? '按字数比例摊到实际输入上，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按字数估的';
+        const note = scaled ? '世界书按条目原样算；其余几项按比例摊到实际输入上，图片按尺寸估，都是大概数' : actual != null ? '按词符估的，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按词符估的';
         const esc = v => String(v || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
         const when = t => { if (!t) return ''; const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
         const kind = m => m.mcp ? '工具返回的图' : m.sticker ? '表情包' : m.role === 'assistant' ? '他发的图' : '图片';
@@ -198,25 +201,25 @@
             : '';
         return `<div class="ovo-tk-section ovo-tk-mix">${line('组成', `≈${total.toLocaleString()}`, '', lastRound ? '最后一次请求' : '')}
             ${bar(all.map((d, i) => ({ cls: cls[i], value: d.value })))}
-            ${all.map((d, i) => { const row = line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3)); return d.key === 'worldBook' ? row.replace('<div class="ovo-tk-line">', '<div class="ovo-tk-line ovo-tk-tap" data-tk-detail="worldBook">') + `<div class="ovo-tk-entries" hidden>${worldBookEntries(s, esc, factor, d.value)}</div>` : row; }).join('')}
+            ${all.map((d, i) => { const row = line(label(d), `${d.value ? '≈' : ''}${d.value.toLocaleString()}`, cls[i] || 'c-none', pct(d.value).slice(3)); return d.key === 'worldBook' ? row.replace('<div class="ovo-tk-line">', '<div class="ovo-tk-line ovo-tk-tap" data-tk-detail="worldBook">') + `<div class="ovo-tk-entries" hidden>${worldBookEntries(s, esc, d.value)}</div>` : row; }).join('')}
             ${sources}
             <div class="ovo-tk-note">${note}</div></div>`;
     }
 
     // 点「世界书」展开：这次认出来的条目各占多少，和开着但没在发出去的内容里原样认出来的条目
-    // 条目和上面「世界书」那行用同一个比例摊，加起来正好等于那行；摊完还有对不上的，单列一行
-    function worldBookEntries(s, esc, factor = 1, shown = 0) {
+    // 条目是逐条算的词符数，加起来就是上面「世界书」那行；对不上的部分单列一行
+    function worldBookEntries(s, esc, shown = 0) {
         const hit = s.breakdown.find(d => d.key === 'worldBook')?.entries;
         const miss = s.breakdown.find(d => d.key === 'worldBookMissing')?.entries;
         if (!hit && !miss) return '<div class="ovo-tk-note">这条回复是更新前记的，没存条目明细。下一条回复起，点这里能看到每个条目。</div>';
-        const list = (hit || []).map(e => ({ name: e.name, value: Math.round(Number(e.tokens || 0) * factor) }));
+        const list = (hit || []).map(e => ({ name: e.name, value: Math.round(Number(e.tokens || 0)) }));
         let gap = shown - list.reduce((n, e) => n + e.value, 0);
         if (list.length && Math.abs(gap) <= list.length) { list[0].value += gap; gap = 0; }
         if (gap > 0) list.push({ name: '没归到具体条目的部分', value: gap, rest: true });
         if (gap < 0) { const raw = list.reduce((n, e) => n + e.value, 0) || 1; list.forEach(e => { e.value = Math.round(e.value * shown / raw); }); if (list.length) list[0].value += shown - list.reduce((n, e) => n + e.value, 0); }
         const rows = list.map(e => `<div class="ovo-tk-entry${e.rest ? ' miss' : ''}"><span>${esc(e.name)}</span><b>${e.value.toLocaleString()}</b></div>`).join('');
         const lost = (miss || []).map(e => `<div class="ovo-tk-entry miss"><span>${esc(e.name)}</span><b>${Number(e.chars || 0).toLocaleString()} 字</b></div>`).join('');
-        return `${rows || '<div class="ovo-tk-note">这次没有认出世界书条目</div>'}${lost ? `<div class="ovo-tk-note">开着但没原样认出来（字数算到了别的行）：</div>${lost}` : ''}<div class="ovo-tk-note">${factor !== 1 ? '条目按同样的比例摊过，加起来就是上面那行' : '条目是按字数估的'}</div>`;
+        return `${rows || '<div class="ovo-tk-note">这次没有认出世界书条目</div>'}${lost ? `<div class="ovo-tk-note">开着但没原样认出来（字数算到了别的行）：</div>${lost}` : ''}<div class="ovo-tk-note">条目是逐条算的词符数，加起来就是上面那行</div>`;
     }
 
     function open(message) {
