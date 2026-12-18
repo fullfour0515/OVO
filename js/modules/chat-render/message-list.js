@@ -254,8 +254,13 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
     if (existingLoadBtn) existingLoadBtn.remove();
     const existingLoadNewerBtn = document.getElementById('load-newer-btn');
     if (existingLoadNewerBtn) existingLoadNewerBtn.remove();
+    if (isLoadMore) ovoTagPage(fragment.children, currentPage);
     if (window.InteractiveMessages) window.InteractiveMessages.commit(messageArea, fragment, isLoadMore);
     else messageArea.prepend(fragment);
+    if (!isLoadMore) {
+        ovoTagPage(messageArea.children, currentPage);
+        ovoBottomPage = currentPage;
+    }
     
     if (totalMessages > currentPage * pageSize) {
         const loadMoreButton = document.createElement('button');
@@ -286,7 +291,111 @@ function renderMessages(isLoadMore = false, forceScrollToBottom = false) {
         setTimeout(() => {
             messageArea.style.scrollBehavior = '';
         }, 0);
+        // 上面加了一页，最底下最新的那页先收起来（往下翻到底点「加载更新的消息」再接上）
+        ovoTrimNewestPage();
     }
+}
+
+// 往上翻时页面上最多留几页（一页 50 条）。气泡一多，每加一页浏览器都要把整页重新排一遍，
+// 留得越多越慢，两百轮往上就卡。超过了就把离屏幕最远的那一页从页面上拿掉（只是不显示，记录不动）。
+const OVO_MAX_LIVE_PAGES = 6;
+var ovoBottomPage = 1; // 页面上最新的那一页；1 就是最新消息还在页面上
+
+function ovoTagPage(nodes, page) {
+    for (const el of Array.from(nodes)) {
+        if (el.nodeType !== 1 || el.id === 'load-more-btn' || el.id === 'load-newer-btn') continue;
+        el.dataset.ovoPage = String(page);
+    }
+}
+
+function ovoWindowBusy() {
+    // 正在回复时最底下有在长的气泡和思考，不动它
+    return (typeof isGenerating !== 'undefined' && isGenerating) || !!messageArea.querySelector(':scope > .ovo-think-live');
+}
+
+function ovoTrimNewestPage() {
+    while (messageArea && currentPage - ovoBottomPage + 1 > OVO_MAX_LIVE_PAGES && !ovoWindowBusy()) {
+        if (!ovoTrimPage(ovoBottomPage)) return;
+    }
+}
+
+function ovoTrimPage(b) {
+    const doomed = [];
+    const kids = Array.from(messageArea.children);
+    for (let i = kids.length - 1; i >= 0; i--) {
+        const el = kids[i];
+        if (el.id === 'load-newer-btn' || el.id === 'load-more-btn' || el.classList.contains('ovo-roll-spacer')) continue;
+        const p = Number(el.dataset.ovoPage);
+        if (p && p > b) break;
+        doomed.push(el);
+    }
+    if (!doomed.length) return false;
+    doomed.forEach(el => el.remove());
+    ovoBottomPage = b + 1;
+    return true;
+}
+
+function ovoTrimOldestPage() {
+    if (!messageArea || currentPage - ovoBottomPage + 1 <= OVO_MAX_LIVE_PAGES) return;
+    const t = currentPage;
+    const doomed = [];
+    for (const el of Array.from(messageArea.children)) {
+        if (el.id === 'load-more-btn') continue;
+        const p = Number(el.dataset.ovoPage);
+        if (p && p < t) break;
+        doomed.push(el);
+    }
+    if (!doomed.length) return;
+    // 按留下来的第一条量位置差来补（有的浏览器自己会补一次，量实际位置就不会补两遍）
+    const ref = doomed[doomed.length - 1].nextElementSibling;
+    const before = ref ? ref.getBoundingClientRect().top : null;
+    messageArea.style.scrollBehavior = 'auto';
+    doomed.forEach(el => el.remove());
+    if (ref && before != null) messageArea.scrollTop += ref.getBoundingClientRect().top - before;
+    setTimeout(() => { messageArea.style.scrollBehavior = ''; }, 0);
+    currentPage = t - 1;
+}
+
+// 底下收起来过的话，「加载更新的消息」把下一页接在最底下，不跳走
+function ovoAppendNewerPage() {
+    const chat = (currentChatType === 'private') ? db.characters.find(c => c.id === currentChatId) : db.groups.find(g => g.id === currentChatId);
+    if (!chat || !chat.history) return false;
+    const displayHistory = ovoDisplayHistory(chat);
+    const totalMessages = displayHistory.length;
+    const pageSize = (typeof MESSAGES_PER_PAGE !== 'undefined') ? MESSAGES_PER_PAGE : 20;
+    const page = ovoBottomPage - 1;
+    const end = totalMessages - (page - 1) * pageSize;
+    const start = Math.max(0, end - pageSize);
+    if (end <= start) return false;
+    const fragment = document.createDocumentFragment();
+    const dividerIds = ovoTimeDividerIds(displayHistory);
+    displayHistory.slice(start, end).forEach((msg, index) => ovoAppendMessageNodes(fragment, chat, displayHistory, dividerIds, msg, start + index));
+    ovoTagPage(fragment.children, page);
+    const newerBtn = document.getElementById('load-newer-btn');
+    const spacer = messageArea.querySelector(':scope > .ovo-roll-spacer');
+    let ref = newerBtn && newerBtn.parentNode === messageArea ? newerBtn : null;
+    if (spacer && (!ref || (spacer.compareDocumentPosition(ref) & Node.DOCUMENT_POSITION_FOLLOWING))) ref = spacer;
+    messageArea.insertBefore(fragment, ref);
+    ovoBottomPage = page;
+    ovoTrimOldestPage();
+    if (ovoBottomPage === 1 && newerBtn) newerBtn.remove();
+    ovoToggleJumpLatest(currentPage > 1);
+    requestAnimationFrame(() => {
+        // 刚才最底下那几十条现在要收起来省排版，收的时候量一下屏幕上那条，别让它挪位置
+        const top = messageArea.getBoundingClientRect().top;
+        const seen = Array.from(messageArea.children).find(el => el.classList.contains('message-wrapper') && el.getBoundingClientRect().bottom > top);
+        const before = seen ? seen.getBoundingClientRect().top : null;
+        ovoLazyPaintOldBubbles();
+        if (seen && seen.isConnected && before != null) {
+            const delta = seen.getBoundingClientRect().top - before;
+            if (delta) {
+                messageArea.style.scrollBehavior = 'auto';
+                messageArea.scrollTop += delta;
+                setTimeout(() => { messageArea.style.scrollBehavior = ''; }, 0);
+            }
+        }
+    });
+    return true;
 }
 
 // 跳到很早的一页时，右下角浮一个「回到最新」，点一下直接回最新一页。
@@ -295,6 +404,8 @@ function ovoToggleJumpLatest(show) {
     if (!host) return;
     let btn = document.getElementById('ovo-jump-latest');
     if (!show) { if (btn) btn.remove(); return; }
+    if (btn && btn.parentElement === host) return;
+    // 只在第一次放按钮时看一眼（每翻一页都读一次会逼浏览器把整页样式重算一遍）
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     if (!btn) {
         btn = document.createElement('button');
@@ -344,6 +455,7 @@ function loadMoreMessages() {
 }
 
 function loadNewerMessages() {
+    if (ovoBottomPage > 1 && ovoBottomPage <= currentPage && ovoAppendNewerPage()) return;
     if (currentPage > 1) {
         currentPage--;
         renderMessages(false, false);
