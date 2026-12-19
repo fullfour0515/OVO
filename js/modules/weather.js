@@ -41,7 +41,7 @@ class WeatherService {
 
         try {
             const weatherData = await this.fetchWeather(provider, city, apiKey);
-            return `[System Notice] 你当前所在的地区（${city}）天气：${weatherData.condition}，气温：${weatherData.temperature}。仅作为背景设定参考，除非用户提及或话题强相关，否则不要主动谈论天气`;
+            return `[System Notice] 你当前所在的地区（${city}）天气：${weatherData.condition}，气温：${weatherData.temperature}。`;
         } catch (error) {
             console.warn(`获取角色(${character.remarkName})天气失败:`, error);
             return '';
@@ -71,7 +71,7 @@ class WeatherService {
 
         try {
             const weatherData = await this.fetchWeather(provider, city, apiKey);
-            return `[System Notice] 与你对话的用户所在的地区（${city}）天气：${weatherData.condition}，气温：${weatherData.temperature}。仅作为背景设定参考，除非用户提及或话题强相关，否则不要主动谈论天气`;
+            return `[System Notice] 与你对话的用户所在的地区（${city}）天气：${weatherData.condition}，气温：${weatherData.temperature}。`;
         } catch (error) {
             console.warn(`获取用户天气失败:`, error);
             return '';
