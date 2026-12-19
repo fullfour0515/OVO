@@ -3128,3 +3128,13 @@
 
 /* 语音转文字里的中文翻译另起一行 */
 .voice-transcript .voice-transcript-trans { margin-top: 4px; padding-top: 4px; border-top: 0.5px solid currentColor; border-top-color: rgba(127,127,127,.25); opacity: .75; font-size: .92em; }
+
+/* 语音文字卡片不超出屏幕：主题把它定得再宽，最多也只到右边留 14px（她 iMessage 主题的 VOICE TRANSCRIPT 卡片会伸出右边） */
+html body #chat-room-screen #message-area .message-wrapper .voice-transcript {
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+    max-width: calc(100% - 64px) !important;
+}
+html body #chat-room-screen #message-area .message-wrapper.no-avatar-layout .voice-transcript {
+    max-width: calc(100% - 22px) !important;
+}
