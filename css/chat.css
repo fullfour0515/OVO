@@ -469,6 +469,9 @@
 .message-area {
     flex-grow: 1;
     overflow-y: auto;
+    /* 只能上下滚：哪个主题把东西撑宽了也不能左右拖着晃 */
+    overflow-x: hidden !important;
+    overscroll-behavior-x: none;
     padding: 10px 10px 10px;
     scroll-behavior: smooth;
 }
@@ -489,6 +492,15 @@
         -webkit-user-select: none !important;
         user-select: none !important;
         -webkit-touch-callout: none;
+    }
+    /* 展开的语音文字可以长按选中，用系统自带的翻译 */
+    #message-area .message-wrapper .voice-transcript.active,
+    #message-area .message-wrapper .voice-transcript.active *,
+    #message-area .message-wrapper .voice-translation.active,
+    #message-area .message-wrapper .voice-translation.active * {
+        -webkit-user-select: text !important;
+        user-select: text !important;
+        -webkit-touch-callout: default;
     }
     #message-area :is(input, textarea, select, [contenteditable]:not([contenteditable="false"])),
     #message-area [contenteditable]:not([contenteditable="false"]) * {
@@ -1081,6 +1093,7 @@
 }
 
 .voice-transcript.active { display: block; }
+.voice-transcript { box-sizing: border-box; overflow-wrap: anywhere; }
 
 .message-wrapper.sent .voice-transcript {
     align-self: flex-end;

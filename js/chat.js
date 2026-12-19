@@ -14,6 +14,8 @@ function setupMessageLongPress(messageArea) {
     let press = null;
     let suppressClick = null;
     const isEditable = target => target.isContentEditable || target.closest('input, textarea, select');
+    // 展开的语音文字：长按走系统自带的选中（能点翻译），不弹消息菜单
+    const isSelectableText = target => !!(target.closest && target.closest('.voice-transcript.active, .voice-translation.active'));
     const wrapperOf = target => target.closest('.message-wrapper, .node-divider-wrapper');
     const stopTimer = () => clearTimeout(timer);
     const cancelPress = () => {
@@ -35,7 +37,7 @@ function setupMessageLongPress(messageArea) {
         cancelPress();
         press = { cancelled: true, time: Date.now() };
         suppressClick = null;
-        if (e.touches.length !== 1 || isInMultiSelectMode || isEditable(e.target)) return;
+        if (e.touches.length !== 1 || isInMultiSelectMode || isEditable(e.target) || isSelectableText(e.target)) return;
         const wrapper = wrapperOf(e.target);
         if (!wrapper) return;
         const touch = e.touches[0];
@@ -60,7 +62,7 @@ function setupMessageLongPress(messageArea) {
 
     messageArea.addEventListener('contextmenu', e => {
         const wrapper = wrapperOf(e.target);
-        if (!wrapper || isEditable(e.target)) return;
+        if (!wrapper || isEditable(e.target) || isSelectableText(e.target)) return;
         const fromTouch = e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents ||
             (!e.pointerType && press && Date.now() - press.time < 1500);
         if (fromTouch) {
@@ -534,8 +536,19 @@ function setupChatRoom() {
                 const transcript = wrapper ? wrapper.querySelector('.voice-transcript') : null;
                 const voiceTranslation = wrapper ? wrapper.querySelector('.voice-translation') : null;
                 if (transcript) {
-                    transcript.classList.toggle('active');
-                    if (voiceTranslation) voiceTranslation.classList.toggle('active');
+                    // 点播放键（三角 / 暂停那个）= 播放或暂停；点语音条别的地方 = 展开或收起文字，不出声
+                    const vb = voiceBubble.getBoundingClientRect();
+                    const icon = Array.from(voiceBubble.querySelectorAll('.play-icon, .pause-icon'))
+                        .map(el => el.getBoundingClientRect()).find(r => r.width > 0 && r.height > 0);
+                    const pad = 14;
+                    const onIcon = icon
+                        ? (e.clientX >= icon.left - pad && e.clientX <= icon.right + pad)
+                        : (wrapper && wrapper.classList.contains('sent') ? vb.right - e.clientX < 48 : e.clientX - vb.left < 48);
+                    if (!onIcon) {
+                        transcript.classList.toggle('active');
+                        if (voiceTranslation) voiceTranslation.classList.toggle('active');
+                        return;
+                    }
                     const voiceText = voiceBubble.dataset.voiceText;
                     if (!voiceText) return;
 
@@ -543,7 +556,6 @@ function setupChatRoom() {
                     const svc = typeof MinimaxTTSService !== 'undefined' ? MinimaxTTSService : null;
                     const state = svc ? svc.getPlayState() : {};
                     const isUserMsg = wrapper && wrapper.classList.contains('sent');
-                    transcript.textContent = svc?.formatVoiceTranscript(voiceText, isUserMsg) ?? voiceText;
 
                     // 对应的角色/用户 API 开关 + 当前聊天语音开关必须同时打开
                     // 任一未开启则静默忽略，不弹提示
@@ -1383,6 +1395,40 @@ window.OvoVoiceAutoplay = {
             }
         } catch (err) {
             console.warn('[VoiceAutoplay] 预先合成失败:', err);
+        }
+    },
+    // 回复还在一个字一个字流过来时调用：已经写完整的语音条先去合成，不等整段回复结束。
+    // 合成按文字去重，结束时 prefetch 再调同一句不会重复花钱；拿不准是不是正文（还在思考里）就先不动。
+    streamPrefetch(chatId, text) {
+        try {
+            if (window.__ovoProactivePulling || typeof currentChatId === 'undefined' || currentChatId !== chatId) return;
+            text = String(text || '');
+            const brackets = (text.match(/\]/g) || []).length;
+            const st = this._stream && this._stream.chatId === chatId && text.length >= this._stream.len ? this._stream : { chatId, len: 0, brackets: 0, seen: new Set() };
+            st.len = text.length;
+            this._stream = st;
+            if (brackets === st.brackets) return;
+            st.brackets = brackets;
+            const setup = this._setup(chatId);
+            if (!setup || typeof getMixedContent !== 'function') return;
+            const chat = db.characters.find(c => c.id === chatId);
+            if (!chat || chat.plainTextReplies) return;
+            const close = Math.max(text.lastIndexOf('</thinking>'), text.lastIndexOf('</think>'));
+            if (close >= 0) text = text.slice(text.indexOf('>', close) + 1);
+            else if (/<(thinking|think)>/i.test(text) || (chat.cotSettings && chat.cotSettings.enabled) || (db.cotSettings && db.cotSettings.enabled)) return;
+            const items = getMixedContent(text).filter(item => String(item.content || '').trim() !== '');
+            const done = text.trimEnd().endsWith(']') ? items : items.slice(0, -1);
+            const { svc, voice } = setup;
+            for (const item of done) {
+                const raw = String(item.content || '').trim();
+                const filtered = typeof applyRegexFilter === 'function' ? applyRegexFilter(raw, chatId) : raw;
+                const voiceText = this._text(filtered);
+                if (!voiceText || st.seen.has(voiceText)) continue;
+                st.seen.add(voiceText);
+                svc.synthesize(voiceText, voice.voiceId, voice.language || 'auto', { speed: voice.speed }).catch(() => {});
+            }
+        } catch (err) {
+            console.warn('[VoiceAutoplay] 边收边合成失败:', err);
         }
     },
     // 一条他的消息出现在屏幕上时调用：是语音就排队播

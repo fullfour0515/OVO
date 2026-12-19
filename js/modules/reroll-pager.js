@@ -368,7 +368,7 @@
 
     // ---------- 双击 ----------
 
-    const IGNORE = 'button, a, img, input, textarea, select, label, video, audio, [contenteditable="true"], .ovo-roll-pager, .ovo-tk-mask';
+    const IGNORE = 'button, a, img, input, textarea, select, label, video, audio, [contenteditable="true"], .ovo-roll-pager, .ovo-tk-mask, .voice-transcript.active, .voice-translation.active';
 
     function bindDoubleTap(area) {
         let last = null, start = null, lastTouchAt = 0;

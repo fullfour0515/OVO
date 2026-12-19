@@ -1890,6 +1890,8 @@ async function processStream(response, chat, apiType, targetChatId, targetChatTy
                     transportBytes: (replyTask.transportBytes || 0) + (value ? value.byteLength : 0)
                 });
             }
+            // 语音自动播放：写完一条语音就先去合成，不等整段回复
+            if (!isBackground && targetChatType === 'private' && window.OvoVoiceAutoplay && window.OvoVoiceAutoplay.streamPrefetch) window.OvoVoiceAutoplay.streamPrefetch(targetChatId, fullResponse);
         }
     } catch (error) {
         if (thinkToken) thinkLive.abort(thinkToken);
