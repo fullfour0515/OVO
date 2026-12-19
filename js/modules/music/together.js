@@ -127,7 +127,7 @@
         if (t) {
             out.push(`歌手：${t.artist || '未知'}\n歌名：${t.name || '未知'}${playing ? '' : '\n（暂停中）'}`);
             const ly = lyricWindow(t);
-            out.push(ly ? `最近的歌词：\n${ly}\n（歌词只是让你知道放到哪了，除非${me}提到或话题强相关，否则不要主动谈论歌词。）` : (p?.state?.lyric?.length ? '还在前奏，没开唱。' : '这首歌暂时没拿到歌词。'));
+            out.push(ly ? `最近的歌词：\n${ly}\n（歌词只是让你知道放到哪了，除非和话题相关或者情绪触动，否则不要播报式的强硬cue歌词。）` : (p?.state?.lyric?.length ? '还在前奏，没开唱。' : '这首歌暂时没拿到歌词。'));
         } else out.push('现在还没放歌。');
 
         const seen = new Set();
