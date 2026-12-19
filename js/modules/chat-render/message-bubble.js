@@ -458,10 +458,12 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
     if (message.isProactiveSkip) {
         wrapper.className = 'message-wrapper system-notification proactive-skip-notice';
         const box = document.createElement('div');
-        box.style.cssText = 'display:flex;flex-direction:column;align-items:center;max-width:88%;margin:0 auto;';
+        box.style.cssText = 'display:flex;flex-direction:column;align-items:center;width:100%;max-width:92%;margin:0 auto;';
         const bubble = document.createElement('div');
         bubble.className = 'system-notification-bubble';
         bubble.style.cursor = 'pointer';
+        // 一行显示完：主题给通知气泡定的窄宽度在这里不算数，屏幕实在太窄才省略号
+        for (const [k, v] of [['white-space', 'nowrap'], ['width', 'auto'], ['max-width', '100%'], ['overflow', 'hidden'], ['text-overflow', 'ellipsis'], ['word-break', 'normal']]) bubble.style.setProperty(k, v, 'important');
         const label = message.proactiveSkipText || String(content).replace(/^\[system-display:/, '').replace(/\]$/, '');
         bubble.textContent = `${label} ▸`;
         const detail = document.createElement('div');

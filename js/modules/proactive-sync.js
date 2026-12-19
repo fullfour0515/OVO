@@ -420,6 +420,10 @@
 
     // ---------- 收件箱 ----------
 
+    // 正在入库的条目：存库慢的时候（大聊天要几十秒）下一次拉取可能撞上同一条，先记一笔别插两遍
+    const handling = new Set();
+    const inHistory = (chat, id) => Array.isArray(chat && chat.history) && chat.history.some(m => m && m.proactiveItemId === id);
+
     function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
     function rememberDone(ids) { localStorage.setItem(DONE_KEY, JSON.stringify([...ids].slice(-200))); }
 
@@ -529,7 +533,8 @@
                 if (entry.skip) {
                     const skip = entry.skip;
                     const chat = db.characters.find(c => c.id === skip.chatId);
-                    if (done.has(skip.id) || !chat) { taken.push(skip.id); continue; }
+                    if (handling.has(skip.id)) continue;
+                    if (done.has(skip.id) || !chat || inHistory(chat, skip.id)) { taken.push(skip.id); continue; }
                     (chat.history ||= []).push(skipNotice(chat, skip));
                     if (typeof currentChatId !== 'undefined' && currentChatId === skip.chatId && typeof renderMessages === 'function') renderMessages(false, true);
                     if (typeof saveCharacter === 'function') await saveCharacter(skip.chatId);
@@ -540,7 +545,10 @@
                 }
                 const item = entry.item;
                 const chat = db.characters.find(c => c.id === item.chatId);
-                if (done.has(item.id) || !chat) { taken.push(item.id); continue; }
+                if (handling.has(item.id)) continue;
+                if (done.has(item.id) || !chat || inHistory(chat, item.id)) { taken.push(item.id); continue; }
+                handling.add(item.id);
+                try {
                 // 服务器没认出来的「先写一句再 [不发]」：照样当不发，写了的那句放进可点开的思考里
                 const skipped = skipOf(item.text);
                 if (skipped) {
@@ -574,6 +582,7 @@
                 rememberDone(done);
                 taken.push(item.id);
                 shown++;
+                } finally { handling.delete(item.id); }
             }
             await request('/ack', 'POST', { ids: taken });
             return shown;
