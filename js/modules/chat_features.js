@@ -159,18 +159,24 @@ function setupImageRecognition() {
         if (!files || files.length === 0) return;
         const opts = { quality: 0.8, maxWidth: 1024, maxHeight: 1024 };
         try {
+            let sent = 0;
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
                 try {
-                    const compressedUrl = await compressImage(file, opts);
+                    // 选好先进裁剪页（自由框），取消就跳过这张
+                    const compressedUrl = window.OvoImageCrop
+                        ? await window.OvoImageCrop.prepare(file, opts, files.length > 1 ? `第 ${i + 1} / ${files.length} 张` : '')
+                        : await compressImage(file, opts);
+                    if (!compressedUrl) continue;
                     sendImageForRecognition(compressedUrl);
+                    sent++;
                 } catch (err) {
                     console.error('Image compression failed:', err);
                     showToast(`第 ${i + 1} 张图片处理失败，请重试`);
                 }
             }
-            if (files.length > 1) {
-                showToast(`已发送 ${files.length} 张图片`);
+            if (files.length > 1 && sent) {
+                showToast(`已发送 ${sent} 张图片`);
             }
         } finally {
             e.target.value = null;
@@ -190,12 +196,9 @@ function setupCameraCapture() {
         const file = e.target.files[0];
         if (file) {
             try {
-                const compressedUrl = await compressImage(file, {
-                    quality: 0.8,
-                    maxWidth: 1024,
-                    maxHeight: 1024
-                });
-                sendImageForRecognition(compressedUrl);
+                const camOpts = { quality: 0.8, maxWidth: 1024, maxHeight: 1024 };
+                const compressedUrl = window.OvoImageCrop ? await window.OvoImageCrop.prepare(file, camOpts) : await compressImage(file, camOpts);
+                if (compressedUrl) sendImageForRecognition(compressedUrl);
             } catch (error) {
                 console.error('Image compression failed:', error);
                 showToast('图片处理失败，请重试');
