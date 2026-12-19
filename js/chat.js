@@ -9,6 +9,29 @@ async function saveCurrentChat() {
     }
 }
 
+// 展开的语音文字卡片：主题把它定得比屏幕还宽时，按实际位置量一下，收到屏幕右边留 12px（行内 !important，哪个主题都压得住）
+function ovoFitVoiceTranscript(el) {
+    if (!el) return;
+    el.style.removeProperty('max-width');
+    el.style.removeProperty('width');
+    el.style.removeProperty('min-width');
+    const area = document.getElementById('message-area');
+    const fit = () => {
+        if (!el.isConnected || !el.classList.contains('active')) return;
+        const box = el.getBoundingClientRect();
+        const limit = Math.min(window.innerWidth, area ? area.getBoundingClientRect().right : window.innerWidth) - 12;
+        if (box.width && box.right > limit) {
+            const room = Math.max(120, Math.floor(limit - box.left));
+            el.style.setProperty('box-sizing', 'border-box', 'important');
+            el.style.setProperty('min-width', '0', 'important');
+            el.style.setProperty('width', room + 'px', 'important');
+            el.style.setProperty('max-width', room + 'px', 'important');
+        }
+    };
+    fit();
+    requestAnimationFrame(fit);
+}
+
 function setupMessageLongPress(messageArea) {
     let timer;
     let press = null;
@@ -547,6 +570,7 @@ function setupChatRoom() {
                     if (!onIcon) {
                         transcript.classList.toggle('active');
                         if (voiceTranslation) voiceTranslation.classList.toggle('active');
+                        if (transcript.classList.contains('active')) ovoFitVoiceTranscript(transcript);
                         return;
                     }
                     const voiceText = voiceBubble.dataset.voiceText;
