@@ -440,6 +440,17 @@ function ovoLazyPaintOldBubbles() {
         if (!lazy) todo.push(el);
     });
     if (!todo.length) return;
+    // 带小尾巴的气泡（一组里最后一条）不跳：跳过绘制会把伸出气泡外面的尾巴裁掉，消息一多尾巴就时有时无
+    const hasTail = el => {
+        const bubble = el.querySelector('.message-bubble, .voice-bubble');
+        if (!bubble) return false;
+        return ['::after', '::before'].some(pseudo => {
+            const cs = getComputedStyle(bubble, pseudo);
+            return cs.content && cs.content !== 'none' && cs.content !== 'normal' && cs.display !== 'none' && cs.visibility !== 'hidden';
+        });
+    };
+    for (let i = todo.length - 1; i >= 0; i--) if (hasTail(todo[i])) todo.splice(i, 1);
+    if (!todo.length) return;
     const heights = todo.map(el => el.getBoundingClientRect().height);
     todo.forEach((el, k) => {
         const height = heights[k];
