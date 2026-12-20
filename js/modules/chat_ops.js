@@ -474,6 +474,36 @@ function trimToolResultsOfTurn(chat, messageId) {
     return changed;
 }
 
+// 编辑框里写成 [某某引用“原话”并回复：回复内容]：存成带引用的消息（气泡上方那条引用），内容只留回复
+// 原来就有引用就改它，没有就新建；按原话去找被引用的那条，找不到时他的消息当引用她的、她的消息当引用他的
+function ovoApplyQuoteEdit(chat, msg, newText) {
+    const match = String(newText).match(/^\[(.*?)引用[“"]([\s\S]*?)[”"]并回复[：:]([\s\S]*?)\]$/);
+    if (!match) return false;
+    const name = match[1];
+    const quoteContent = match[2].trim();
+    const replyText = match[3];
+    if (!quoteContent) {
+        msg.content = `[${name}的消息：${replyText}]`;
+        return true;
+    }
+    if (!msg.quote) msg.quote = { senderId: msg.role === 'user' ? (currentChatType === 'private' ? chat.id : 'unknown') : 'user_me' };
+    msg.quote.content = quoteContent;
+    const originalMessage = chat.history.slice().reverse().find(m => {
+        if (m.id === msg.id || typeof m.content !== 'string') return false;
+        let text = m.content;
+        const plainTextMatch = text.match(/^\[.*?：([\s\S]*)\]$/);
+        if (plainTextMatch && plainTextMatch[1]) text = plainTextMatch[1].trim();
+        text = text.replace(/\[发送时间:.*?\]$/, '').trim();
+        return text === quoteContent;
+    });
+    if (originalMessage) {
+        msg.quote.senderId = originalMessage.role === 'user' ? 'user_me' : (originalMessage.senderId || (currentChatType === 'private' ? chat.id : 'unknown'));
+        msg.quote.messageId = originalMessage.id;
+    }
+    msg.content = `[${name}的消息：${replyText}]`;
+    return true;
+}
+
 async function saveMessageEdit() {
     const newText = document.getElementById('message-edit-textarea').value.trim();
     if (!newText || !editingMessageId) {
@@ -540,42 +570,7 @@ async function saveMessageEdit() {
         }
 
         if (!isJsonEdit) {
-            const quoteRegex = /^\[(.*?)引用[“"]([\s\S]*?)[”"]并回复：([\s\S]*?)\]$/;
-            const match = newText.match(quoteRegex);
-
-            if (match) {
-                const name = match[1];
-                const quoteContent = match[2];
-                const replyText = match[3];
-
-                if (chat.history[messageIndex].quote) {
-                    chat.history[messageIndex].quote.content = quoteContent;
-
-                    const targetContent = quoteContent.trim();
-                    const originalMessage = chat.history.slice().reverse().find(m => {
-                        if (m.id === chat.history[messageIndex].id) return false;
-                        let text = m.content;
-                        const plainTextMatch = text.match(/^\[.*?：([\s\S]*)\]$/);
-                        if (plainTextMatch && plainTextMatch[1]) {
-                            text = plainTextMatch[1].trim();
-                        }
-                        text = text.replace(/\[发送时间:.*?\]$/, '').trim();
-                        return text === targetContent;
-                    });
-
-                    if (originalMessage) {
-                        let newSenderId;
-                        if (originalMessage.role === 'user') {
-                            newSenderId = 'user_me';
-                        } else {
-                            newSenderId = originalMessage.senderId || (currentChatType === 'private' ? chat.id : 'unknown');
-                        }
-                        chat.history[messageIndex].quote.senderId = newSenderId;
-                        chat.history[messageIndex].quote.messageId = originalMessage.id;
-                    }
-                }
-                chat.history[messageIndex].content = `[${name}的消息：${replyText}]`;
-            } else {
+            if (!ovoApplyQuoteEdit(chat, chat.history[messageIndex], newText)) {
                 chat.history[messageIndex].content = newText;
             }
 
@@ -585,9 +580,11 @@ async function saveMessageEdit() {
         }
     } else {
         const oldContent = chat.history[messageIndex].content;
+        // 插入引用写成的 [某某引用“…”并回复：…]：存成真的引用
+        const quoted = ovoApplyQuoteEdit(chat, chat.history[messageIndex], newText);
         // 如果编辑的内容已经是 [xxx] 的形式（用户使用了插入模板等）直接应用新文本
-        let newContent = newText;
-        if (!newText.match(/^\[.*?\]$/)) {
+        let newContent = quoted ? chat.history[messageIndex].content : newText;
+        if (!quoted && !newText.match(/^\[.*?\]$/)) {
             // 普通文本，沿用原消息的前缀
             const prefixMatch = oldContent.match(/(\[.*?：)[\s\S]*\]/);
             if (prefixMatch && prefixMatch[1]) {
