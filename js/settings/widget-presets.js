@@ -77,7 +77,7 @@ function applyWidgetWallpaperPreset(name) {
     if (!p) return showToast('未找到该方案');
     const imageSharing = Array.isArray(p.imageSharing?.included) ? widgetWallpaperImageSharing(p) : undefined;
     const sharesImages = group => !imageSharing || imageSharing.included.includes(group);
-    if (p.layoutMode === 'free' && !freeHomeValidLayout(p.freeHomeLayout)) return showToast('自由布局方案数据无效');
+    if (p.layoutMode === 'free' && !freeHomeValidLayout(p.freeHomeLayout)) return showToast('自由布局方案数据无效（可能要先拉取最新文件）');
     db.homeLayoutMode = p.layoutMode === 'free' ? 'free' : 'classic';
     if (db.homeLayoutMode === 'free' && p.freeHomeLayout && Array.isArray(p.freeHomeLayout.pages)) {
         db.freeHomeLayout = JSON.parse(JSON.stringify(p.freeHomeLayout));
@@ -228,7 +228,7 @@ function importWidgetWallpaperScheme(file) {
             }
             const preset = data.preset;
             if (preset.layoutMode === 'free' && !freeHomeValidLayout(preset.freeHomeLayout)) {
-                showToast('自由布局方案数据无效');
+                showToast('自由布局方案数据无效（可能要先拉取最新文件）');
                 return;
             }
             const name = preset.name || '导入的方案';
