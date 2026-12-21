@@ -40,12 +40,24 @@ function freeHomeInitialLayout() {
     };
 }
 
+// 每页行数：默认 4 行；屏幕方案可带 rows: 5 或 6，让一页排得更密（列数始终 4）
+let freeHomeRowsOverride = null;
+function freeHomeRows() {
+    const rows = freeHomeRowsOverride ?? db.freeHomeLayout?.rows;
+    return rows === 5 || rows === 6 ? rows : 4;
+}
+
 function freeHomeValidLayout(layout) {
+    freeHomeRowsOverride = layout?.rows === 5 || layout?.rows === 6 ? layout.rows : 4;
+    try { return freeHomeValidLayoutInner(layout); } finally { freeHomeRowsOverride = null; }
+}
+
+function freeHomeValidLayoutInner(layout) {
     if (!layout || !Array.isArray(layout.pages) || !layout.pages.length || layout.pages.length > 30) return false;
     if (!Array.isArray(layout.dock) || layout.dock.some(id => !FREE_HOME_DOCK.includes(id))) return false;
     const ids = new Set();
     return layout.pages.every(page => {
-        if (!page || !Array.isArray(page.items) || page.items.length > 16 || typeof page.id !== 'string') return false;
+        if (!page || !Array.isArray(page.items) || page.items.length > 4 * freeHomeRows() || typeof page.id !== 'string') return false;
         return page.items.every(item => {
             if (!item || typeof item.id !== 'string' || ids.has(item.id)) return false;
             ids.add(item.id);
@@ -149,7 +161,7 @@ function freeHomeSize(item) {
 
 function freeHomeAreaFree(cells, item, row, col) {
     const { width, height } = freeHomeSize(item);
-    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row + height > 4 || col + width > 4) return false;
+    if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || col < 0 || row + height > freeHomeRows() || col + width > 4) return false;
     for (let y = row; y < row + height; y++) for (let x = col; x < col + width; x++) if (cells[y][x]) return false;
     return true;
 }
@@ -160,7 +172,7 @@ function freeHomeMarkArea(cells, item, row, col) {
 }
 
 function freeHomeFirstSpace(cells, item) {
-    for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
+    for (let row = 0, rows = freeHomeRows(); row < rows; row++) for (let col = 0; col < 4; col++) {
         if (freeHomeAreaFree(cells, item, row, col)) return { row, col };
     }
     return null;
@@ -168,7 +180,7 @@ function freeHomeFirstSpace(cells, item) {
 
 function freeHomePositionsValid(items) {
     if (!items.every(item => Number.isInteger(item.row) && Number.isInteger(item.col))) return true; // 旧预设按原顺序迁移
-    const cells = Array.from({ length: 4 }, () => Array(4).fill(false));
+    const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     return items.every(item => {
         if (!freeHomeAreaFree(cells, item, item.row, item.col)) return false;
         freeHomeMarkArea(cells, item, item.row, item.col);
@@ -178,7 +190,7 @@ function freeHomePositionsValid(items) {
 
 function freeHomeEnsurePositions(items) {
     if (items.every(item => Number.isInteger(item.row) && Number.isInteger(item.col)) && freeHomePositionsValid(items)) return true;
-    const cells = Array.from({ length: 4 }, () => Array(4).fill(false));
+    const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     for (const item of items) {
         const position = freeHomeFirstSpace(cells, item);
         if (!position) return false;
@@ -189,7 +201,7 @@ function freeHomeEnsurePositions(items) {
 }
 
 function freeHomePlace(items, moving, row, col) {
-    const cells = Array.from({ length: 4 }, () => Array(4).fill(false));
+    const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     if (!freeHomeAreaFree(cells, moving, row, col)) return null;
     freeHomeMarkArea(cells, moving, row, col);
     const positions = new Map([[moving.id, { row, col }]]);
@@ -209,12 +221,12 @@ function freeHomeReflow(items) {
 }
 
 function freeHomeCanFit(items) {
-    const cells = Array.from({ length: 4 }, () => Array(4).fill(false));
+    const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     for (const item of items) {
         const width = freeHomeCellCount(item) === 8 ? 4 : freeHomeCellCount(item) === 4 ? 2 : 1;
         const height = freeHomeCellCount(item) === 1 ? 1 : 2;
         let placed = false;
-        for (let row = 0; row <= 4 - height && !placed; row++) {
+        for (let row = 0; row <= freeHomeRows() - height && !placed; row++) {
             for (let col = 0; col <= 4 - width && !placed; col++) {
                 let fits = true;
                 for (let y = row; y < row + height; y++) for (let x = col; x < col + width; x++) if (cells[y][x]) fits = false;
@@ -478,6 +490,7 @@ function renderFreeHomeScreen() {
         pageEl.dataset.pageId = page.id;
         pageEl.dataset.pageIndex = index;
         const grid = freeHomeElement('div', 'free-home-grid');
+        if (freeHomeRows() !== 4) grid.style.gridTemplateRows = `repeat(${freeHomeRows()},minmax(0,1fr))`;
         page.items.forEach(item => grid.append(freeHomeMakeTile(item)));
         if (freeHomePlacement && index === freeHomePage) {
             const preview = freeHomeMakeTile(freeHomePlacement.item);
@@ -760,12 +773,12 @@ function freeHomeCancelPlacement(fromPop = false) {
 function freeHomePreviewFirstSpace() {
     if (!freeHomePlacement) return;
     const page = freeHomeData().pages[freeHomePage];
-    const cells = Array.from({ length: 4 }, () => Array(4).fill(false));
+    const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     page.items.forEach(item => freeHomeMarkArea(cells, item, item.row, item.col));
     let first = freeHomeFirstSpace(cells, freeHomePlacement.item);
     if (!first) {
         const { width, height } = freeHomeSize(freeHomePlacement.item);
-        for (let row = 0; row <= 4 - height && !first; row++) for (let col = 0; col <= 4 - width && !first; col++) {
+        for (let row = 0; row <= freeHomeRows() - height && !first; row++) for (let col = 0; col <= 4 - width && !first; col++) {
             if (freeHomePlace(page.items, freeHomePlacement.item, row, col)) first = { row, col };
         }
     }
@@ -821,7 +834,7 @@ function freeHomePreviewFromPointer(event) {
     if (!grid || grid.closest('.free-home-page')?.dataset.pageIndex !== String(freeHomePage)) return;
     const rect = grid.getBoundingClientRect();
     const col = Math.max(0, Math.min(4 - freeHomeSize(freeHomePlacement.item).width, Math.floor((event.clientX - rect.left) / (rect.width / 4))));
-    const row = Math.max(0, Math.min(4 - freeHomeSize(freeHomePlacement.item).height, Math.floor((event.clientY - rect.top) / (rect.height / 4))));
+    const row = Math.max(0, Math.min(freeHomeRows() - freeHomeSize(freeHomePlacement.item).height, Math.floor((event.clientY - rect.top) / (rect.height / freeHomeRows()))));
     freeHomePreviewAt(row, col);
 }
 
@@ -1075,7 +1088,8 @@ function freeHomeOpenPages() {
         layout.pages.forEach((page, index) => {
             const row = freeHomeElement('div', 'free-home-page-row');
             const preview = freeHomeElement('div', 'free-home-page-preview');
-            page.items.slice(0, 16).forEach(item => {
+            if (freeHomeRows() !== 4) preview.style.gridTemplateRows = `repeat(${freeHomeRows()}, 1fr)`;
+            page.items.slice(0, 4 * freeHomeRows()).forEach(item => {
                 const mark = freeHomeElement('span', item.type === 'widget' ? 'is-widget' : '');
                 mark.style.gridRow = `${item.row + 1} / span ${freeHomeSize(item).height}`;
                 mark.style.gridColumn = `${item.col + 1} / span ${freeHomeSize(item).width}`;
@@ -1166,10 +1180,10 @@ function freeHomeConfirmDissolve(id) {
             let overflow = remaining;
             for (const [index, page] of layout.pages.entries()) {
                 if (index === pageIndex) continue;
-                const capacity = 16 - page.items.reduce((sum, item) => sum + freeHomeCellCount(item), 0);
+                const capacity = 4 * freeHomeRows() - page.items.reduce((sum, item) => sum + freeHomeCellCount(item), 0);
                 overflow -= Math.min(overflow, capacity);
             }
-            if (layout.pages.length + Math.ceil(Math.max(0, overflow) / 16) > 30) { showToast('页面数量已达上限，无法解散'); return; }
+            if (layout.pages.length + Math.ceil(Math.max(0, overflow) / (4 * freeHomeRows())) > 30) { showToast('页面数量已达上限，无法解散'); return; }
             const source = layout.pages[pageIndex];
             const apps = found.item.apps.map(appId => ({ id: freeHomeId(), type: 'app', appId }));
             source.items.splice(found.index, 1);
@@ -1421,7 +1435,7 @@ function freeHomePointerMove(event) {
         const { width, height } = freeHomeSize(source?.item || { type: 'app' });
         state.targetCell = {
             col: Math.max(0, Math.min(4 - width, Math.floor((event.clientX - rect.left) / (rect.width / 4)))),
-            row: Math.max(0, Math.min(4 - height, Math.floor((event.clientY - rect.top) / (rect.height / 4))))
+            row: Math.max(0, Math.min(freeHomeRows() - height, Math.floor((event.clientY - rect.top) / (rect.height / freeHomeRows()))))
         };
     }
     homeScreen.querySelectorAll('.free-home-drop-cell').forEach(el => el.remove());

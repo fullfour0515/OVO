@@ -194,6 +194,22 @@ function customWidgetBootstrap(token, initial) {
         pickImage: () => request('pickImage'),
         openApp: id => request('openApp', id)
     };
+    // 在组件上左右划也能翻主屏页（触摸进不了父页面，所以由这里告诉父页面）
+    let swipeX = null, swipeY = 0, swiped = false;
+    const swipeStart = (x, y) => { swipeX = x; swipeY = y; };
+    const swipeEnd = (x, y) => {
+        if (swipeX === null) return;
+        const dx = x - swipeX, dy = y - swipeY; swipeX = null;
+        if (Math.abs(dx) <= 45 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+        swiped = true; setTimeout(() => { swiped = false; }, 400);
+        parent.postMessage({ channel: 'ovo-widget', token, action: 'swipe', value: dx < 0 ? 1 : -1 }, '*');
+    };
+    window.addEventListener('touchstart', e => { if (e.touches.length === 1) swipeStart(e.touches[0].clientX, e.touches[0].clientY); else swipeX = null; }, { passive: true, capture: true });
+    window.addEventListener('touchend', e => { const t = e.changedTouches[0]; if (t) swipeEnd(t.clientX, t.clientY); }, { passive: true, capture: true });
+    window.addEventListener('touchcancel', () => { swipeX = null; }, { passive: true, capture: true });
+    window.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') swipeStart(e.clientX, e.clientY); }, true);
+    window.addEventListener('pointerup', e => { if (e.pointerType === 'mouse') swipeEnd(e.clientX, e.clientY); }, true);
+    window.addEventListener('click', e => { if (swiped) { e.preventDefault(); e.stopPropagation(); } }, true);
     const report = message => {
         let box = document.getElementById('ovo-runtime-error');
         if (!box) { box = document.createElement('div'); box.id = 'ovo-runtime-error'; box.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#fff0f0;color:#9c3045;font:12px sans-serif;padding:6px;max-height:40%;overflow:auto'; document.body.append(box); }
@@ -225,6 +241,12 @@ window.addEventListener('message', async event => {
     if (!data || data.channel !== 'ovo-widget') return;
     const record = customWidgetFrames.get(data.token);
     if (!record || !record.frame.isConnected || event.source !== record.frame.contentWindow) return;
+    if (data.action === 'swipe') {
+        if (!record.preview && db.homeLayoutMode === 'free' && !freeHomeSheet && !freeHomeEditing && !freeHomePlacement && (data.value === 1 || data.value === -1)) {
+            freeHomeSetPage(freeHomePage + data.value);
+        }
+        return;
+    }
     const reply = (value, error) => record.frame.contentWindow?.postMessage({ token: data.token, id: data.id, value, error }, '*');
     try {
         if (data.action === 'save') {
