@@ -2269,6 +2269,27 @@ function loadSettingsToSidebar() {
             if (inp) inp.value = e.callSpeechLanguage || '';
         })();
         (function () {
+            let box = document.getElementById('setting-call-translate-instead-of-visual');
+            if (!box) {
+                const anchor = document.getElementById('setting-call-speech-language')?.closest('.kkt-item');
+                if (anchor) {
+                    const row = document.createElement('div');
+                    row.className = 'kkt-item';
+                    row.innerHTML = '<div class="kkt-item-label">通话不写画面，外语附中文翻译<div style="font-size:12px;opacity:.6;margin-top:2px;">通话里他只说话，不描写画面和环境音；说外语时每句下面带中文翻译</div></div><div class="kkt-item-control"><label class="kkt-switch"><input type="checkbox" id="setting-call-translate-instead-of-visual"><span class="kkt-slider"></span></label></div>';
+                    anchor.after(row);
+                    box = row.querySelector('input');
+                    box.addEventListener('change', async () => {
+                        const ch = db.characters.find(c => c.id === currentChatId);
+                        if (!ch) return;
+                        ch.callTranslateInsteadOfVisual = box.checked;
+                        try { await saveCharacter(ch.id); showToast(box.checked ? '已开启：通话不写画面，外语附中文翻译' : '已关闭'); }
+                        catch (error) { showToast('没存上，再拨一次试试'); }
+                    });
+                }
+            }
+            if (box) box.checked = !!e.callTranslateInsteadOfVisual;
+        })();
+        (function () {
             let box = document.getElementById('setting-plain-text-replies');
             if (!box) {
                 const anchor = document.getElementById('setting-reply-count-enabled')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
@@ -2859,6 +2880,7 @@ async function saveSettingsFromSidebar() {
         e.videoCallEnabled = document.getElementById('setting-video-call-enabled').checked;
         { const callLangEl = document.getElementById('setting-call-speech-language'); if (callLangEl) e.callSpeechLanguage = callLangEl.value.trim(); }
         { const plainEl = document.getElementById('setting-plain-text-replies'); if (plainEl) e.plainTextReplies = plainEl.checked; }
+        { const callTrEl = document.getElementById('setting-call-translate-instead-of-visual'); if (callTrEl) e.callTranslateInsteadOfVisual = callTrEl.checked; }
         e.realCameraEnabled = document.getElementById('setting-real-camera-enabled').checked;
         e.vcNovelAiEnabled = document.getElementById('setting-vc-novelai-enabled').checked;
         const vcGptDrawSave = document.getElementById('setting-vc-gpt-draw-enabled');

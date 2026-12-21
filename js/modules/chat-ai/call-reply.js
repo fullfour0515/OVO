@@ -284,10 +284,17 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
 
     systemPrompt += `【重要规则】\n`;
     systemPrompt += `1. 这是实时通话，请保持口语化，模拟真人的说话习惯，语气自然。\n`;  
+    // 「通话不写画面，外语附中文翻译」：只说话，不描写画面/环境音；说外语时每句带「中文翻译」
+    const callTranslateOnly = !!chat.callTranslateInsteadOfVisual;
+    if (callTranslateOnly) {
+        systemPrompt += `你只输出你说的话，不要描写画面、动作或环境音，也不要用括号写任何旁白。\n`;
+        systemPrompt += `2. 【中文翻译】你说的话不是中文时，每条声音都必须在原文后面用「」附上中文翻译，格式：[${chat.realName}的声音：{外语原文}「中文翻译」]，例如：[${chat.realName}的声音：Hey, you there?「喂，你在吗？」]。翻译只是给${chat.myName}看的字幕，不算你说出口的话。你说中文时就不用翻译。\n`;
+    } else {
     systemPrompt += `${callType === 'video' ? '你需要同时描述画面/环境音和你的语音内容。' : '你需要描述环境音和你的语音内容。'}\n`;
     systemPrompt += `2. 描述画面/环境音时，请使用描述性语言，第三人称视角，客观平然。`;
+    }
 
-    if (chat.bilingualModeEnabled) {
+    if (chat.bilingualModeEnabled && !callTranslateOnly) {
         systemPrompt += `\n3. 【双语模式】\n`;
         systemPrompt += `当你的角色的母语为中文以外的语言时（优先使用${chat.bilingualLanguage || '符合人设的外语'}），你的**声音消息**回复**必须**严格遵循双语模式下的普通消息格式：[${chat.realName}的声音：{外语原文}「中文翻译」],例如: [${chat.realName}的声音：Of course, I'd love to.「当然，我很乐意。」],中文翻译文本视为系统自翻译，不视为角色的原话;当你的角色想要说中文时，需要根据你的角色设定自行判断对于中文的熟悉程度来造句，并使用普通声音消息的标准格式: [${chat.realName}的声音：{中文消息内容}] 。这条规则的优先级非常高，请务必遵守。格式为：[${chat.realName}的声音：{外语原文}「中文翻译」]。\n`;
         systemPrompt += `例如：[${chat.realName}的声音：Hello, how are you?「你好，最近怎么样？」]\n`;
@@ -321,7 +328,11 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
     if (_vcImageEnabled) {
         systemPrompt += `[${chat.realName}的画面生图：{{english, danbooru, tags}}]（每次必须恰好输出一条）\n`;
     }
+    if (callTranslateOnly) {
+        systemPrompt += `[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}「中文翻译」]（说中文时不加翻译）\n`;
+    } else {
     systemPrompt += `${callType === 'video' ? `[${chat.realName}的画面/环境音：描述画面动作或环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]` : `[${chat.realName}的环境音：描述环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]`}\n`;
+    }
 
     // 2. 构建消息历史
     // 将 callContext 转换为 API 格式

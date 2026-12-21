@@ -1001,6 +1001,16 @@ function filterHistoryForAI(chat, historySlice, ignoreContextDisabled = false) {
         }
     });
 
+    // 通话写回聊天的话带着「中文翻译」（字幕给她看的）；不是双语模式时，发给他之前去掉，免得平时聊天也学着加翻译
+    if (!chat.bilingualModeEnabled) {
+        const stripSub = text => text.replace(/「[^「」\n]*」(\s*\])$/, '$1');
+        filteredHistory.forEach(msg => {
+            if (!msg.callId || msg.role !== 'assistant') return;
+            if (typeof msg.content === 'string') msg.content = stripSub(msg.content);
+            if (Array.isArray(msg.parts)) msg.parts.forEach(p => { if (p.type === 'text' && p.text) p.text = stripSub(p.text); });
+        });
+    }
+
     // 2. 双语模式格式标准化
     if (chat.bilingualModeEnabled) {
         filteredHistory.forEach(msg => {
