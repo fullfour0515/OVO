@@ -40,15 +40,15 @@ function freeHomeInitialLayout() {
     };
 }
 
-// 每页行数：默认 4 行；屏幕方案可带 rows: 5 或 6，让一页排得更密（列数始终 4）
+// 每页行数：默认 4 行；屏幕方案可带 rows: 5、6 或 7，让一页排得更密（列数始终 4）
 let freeHomeRowsOverride = null;
 function freeHomeRows() {
     const rows = freeHomeRowsOverride ?? db.freeHomeLayout?.rows;
-    return rows === 5 || rows === 6 ? rows : 4;
+    return rows === 5 || rows === 6 || rows === 7 ? rows : 4;
 }
 
 function freeHomeValidLayout(layout) {
-    freeHomeRowsOverride = layout?.rows === 5 || layout?.rows === 6 ? layout.rows : 4;
+    freeHomeRowsOverride = [5, 6, 7].includes(layout?.rows) ? layout.rows : 4;
     try { return freeHomeValidLayoutInner(layout); } finally { freeHomeRowsOverride = null; }
 }
 
@@ -151,11 +151,13 @@ function freeHomeUndo() {
 }
 
 function freeHomeCellCount(item) {
-    return item.type === 'widget' ? (item.size === 'wide' ? 8 : item.size === 'square' ? 4 : (FREE_WIDGETS[item.widget]?.cells || 4)) : 1;
+    return item.type === 'widget' ? (item.size === 'wide' ? 8 : item.size === 'tall' ? 12 : item.size === 'square' ? 4 : (FREE_WIDGETS[item.widget]?.cells || 4)) : 1;
 }
 
 function freeHomeSize(item) {
     const cells = freeHomeCellCount(item);
+    // tall：4×3 的大横向组件，只由屏幕方案带入
+    if (cells === 12) return { width: 4, height: 3 };
     return { width: cells === 8 ? 4 : cells === 4 ? 2 : 1, height: cells === 1 ? 1 : 2 };
 }
 
@@ -223,8 +225,7 @@ function freeHomeReflow(items) {
 function freeHomeCanFit(items) {
     const cells = Array.from({ length: freeHomeRows() }, () => Array(4).fill(false));
     for (const item of items) {
-        const width = freeHomeCellCount(item) === 8 ? 4 : freeHomeCellCount(item) === 4 ? 2 : 1;
-        const height = freeHomeCellCount(item) === 1 ? 1 : 2;
+        const { width, height } = freeHomeSize(item);
         let placed = false;
         for (let row = 0; row <= freeHomeRows() - height && !placed; row++) {
             for (let col = 0; col <= 4 - width && !placed; col++) {
@@ -339,7 +340,7 @@ function freeHomeMakeTile(item) {
         tile.style.gridColumn = `${item.col + 1} / span ${freeHomeSize(item).width}`;
     }
     if (item.type === 'widget') {
-        tile.classList.add(freeHomeCellCount(item) === 8 ? 'free-home-widget-wide' : 'free-home-widget-square');
+        tile.classList.add(freeHomeCellCount(item) === 12 ? 'free-home-widget-tall' : freeHomeCellCount(item) === 8 ? 'free-home-widget-wide' : 'free-home-widget-square');
         tile.classList.add(`free-home-kind-${item.widget}`);
         if (item.widget === 'custom') {
             tile.append(customWidgetFrame(item, !freeHomeFind(item.id)));
