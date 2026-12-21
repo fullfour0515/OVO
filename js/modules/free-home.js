@@ -338,6 +338,7 @@ function freeHomeMakeTile(item) {
     if (Number.isInteger(item.row) && Number.isInteger(item.col)) {
         tile.style.gridRow = `${item.row + 1} / span ${freeHomeSize(item).height}`;
         tile.style.gridColumn = `${item.col + 1} / span ${freeHomeSize(item).width}`;
+        tile.dataset.col = item.col; // 供自定义 CSS 按列微调位置
     }
     if (item.type === 'widget') {
         tile.classList.add(freeHomeCellCount(item) === 12 ? 'free-home-widget-tall' : freeHomeCellCount(item) === 8 ? 'free-home-widget-wide' : 'free-home-widget-square');
