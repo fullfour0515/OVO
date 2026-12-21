@@ -859,7 +859,7 @@ body.night-mode-active code {
 .free-home-toolbar-btn:disabled { opacity: .4; }
 .free-home-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; }
 .free-home-track { display: flex; height: 100%; transition: transform .32s cubic-bezier(.22,.8,.25,1); will-change: transform; }
-.free-home-page { flex: 0 0 100%; width: 100%; height: 100%; padding: 12px 12px 0; box-sizing: border-box; overflow: hidden; }
+.free-home-page { flex: 0 0 100%; width: 100%; height: 100%; padding: 12px 12px 0; box-sizing: border-box; overflow: hidden; contain: layout paint; }
 .free-home-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); grid-template-rows: repeat(4,minmax(0,1fr)); grid-auto-flow: row dense; gap: clamp(5px,2vw,12px); width: 100%; height: 100%; }
 .free-home-tile { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 4px; box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; cursor: pointer; transition: transform .18s ease, opacity .18s ease; }
 .free-home-tile .icon-img { width: min(54px,100%); height: auto; aspect-ratio: 1; margin: 0 0 5px; pointer-events: none; }
@@ -965,7 +965,7 @@ textarea.free-home-field { min-height: 84px; resize: vertical; }
 @media (max-width: 350px) { .free-home-page { padding-inline: 7px; } .free-home-grid { gap: 5px; } .free-home-widget-content { padding: 9px; border-radius: 15px; } }
 @media (prefers-reduced-motion: reduce) { .free-home-track, .free-home-tile { transition: none; } .free-home-editing .free-home-tile { animation: none !important; } }
 
-.free-home-custom-frame { display:block; width:100%; height:100%; min-width:0; min-height:0; border:0; border-radius:12px; }
+.free-home-custom-frame { display:block; width:100%; height:100%; min-width:0; min-height:0; border:0; border-radius:12px; transform: translateZ(0); }
 .free-home-kind-custom { padding:4px; box-sizing:border-box; }
 .free-home-editing .free-home-custom-frame, .free-home-placing .free-home-custom-frame { pointer-events:none; }
 .free-home-code-examples { display:flex; flex-wrap:wrap; gap:6px; }
