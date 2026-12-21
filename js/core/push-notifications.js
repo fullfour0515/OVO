@@ -106,6 +106,7 @@
     // iOS 有时会把订阅换掉或作废，服务器推送失败就会删掉这台设备，之后主动消息再也推不过来，只能打开 OVO 才看到。
     // 登记是按订阅地址去重的，重复登记不会多一台设备。
     const RESYNC_KEY = 'ovo_push_resync_at';
+    let resyncing = false;
     async function resync(force = false) {
         try {
             const mr = typeof db !== 'undefined' && db && db.magicRoom;
@@ -113,8 +114,17 @@
             if (!('Notification' in window) || Notification.permission !== 'granted') return null;
             const last = Number(localStorage.getItem(RESYNC_KEY) || 0);
             if (!force && Date.now() - last < 6 * 3600e3) return null;
+            // 刚打开时第一下网络常常还没通，失败了不算数，下次切回来再试；成功了才记时间
+            if (resyncing) return null;
+            resyncing = true;
+            let deviceId;
+            try {
+                deviceId = await connect({ url: mr.sysNotifServerUrl, key: mr.sysNotifServerKey });
+            } catch (first) {
+                await new Promise(resolve => setTimeout(resolve, 4000));
+                deviceId = await connect({ url: mr.sysNotifServerUrl, key: mr.sysNotifServerKey });
+            } finally { resyncing = false; }
             localStorage.setItem(RESYNC_KEY, String(Date.now()));
-            const deviceId = await connect({ url: mr.sysNotifServerUrl, key: mr.sysNotifServerKey });
             if (deviceId && deviceId !== mr.sysNotifPushDeviceId) {
                 mr.sysNotifPushDeviceId = deviceId;
                 if (typeof saveGlobalSettings === 'function') await saveGlobalSettings(['magicRoom']);
