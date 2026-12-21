@@ -10,7 +10,7 @@ const server = createPushServer({
     publicKey: process.env.VAPID_PUBLIC_KEY,
     allowedOrigins: process.env.ALLOWED_ORIGINS.split(',').map(v => v.trim()),
     store: new JsonSubscriptionStore(process.env.PUSH_DATA_FILE || './data/subscriptions.json'),
-    sendNotification: (subscription, payload) => webpush.sendNotification(subscription, payload, { TTL: 3600, timeout: 10000 }),
+    sendNotification: (subscription, payload) => webpush.sendNotification(subscription, payload, { TTL: 3600, timeout: 10000, urgency: 'high' }),
     stickerHosts: (process.env.STICKER_HOSTS || 'i.imgs.ovh').split(',').map(v => v.trim()).filter(Boolean)
 });
 server.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1', () => {

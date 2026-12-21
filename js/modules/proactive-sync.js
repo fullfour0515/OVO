@@ -661,6 +661,17 @@
         if (!s.apiReady) parts.push('服务器还没填 API');
         if (!s.push?.length) parts.push('服务器还没配推送');
         if (s.lastRun) parts.push(`上次：${new Date(s.lastRun.at).toLocaleString()} ${s.lastRun.result}`);
+        // 上次那条推送送没送到推送服务器（看不到推送时先看这一行）
+        if (Array.isArray(s.lastRun?.push) && s.lastRun.push.length) {
+            const said = s.lastRun.push.map(r => {
+                const [kind, code] = String(r).split(':');
+                const who = kind === 'bark' ? 'Bark' : '系统通知';
+                if (code === '200') return `${who}已送出`;
+                if (kind === 'webpush' && code === '404') return '系统通知没送出：这台手机在推送服务器上的登记过期了（打开 OVO 会自动重新登记）';
+                return `${who}没送出（${code}）`;
+            });
+            parts.push(`上次推送：${[...new Set(said)].join('；')}`);
+        }
         if (s.lastRun?.tools?.length) {
             const names = { get_phone_status: '看了手机状态', get_screenshot: '看了截图', await_new_screenshot: '等你的新截图', send_notification: '给你发了通知' };
             parts.push(`他查岗：${s.lastRun.tools.map(t => names[t] || t).join('、')}`);
