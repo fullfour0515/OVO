@@ -135,6 +135,46 @@ async function readCallStreamResponse(response, provider) {
 
 const OVO_CALL_PROMPT_BASE = new Map();
 
+// 通话里的【重要规则】和【输出格式】。rules 末尾和原来一样不一定带换行；format 是声音/画面那几行
+function buildCallRulesDefault(chat, callType) {
+    let rules = `【重要规则】\n`;
+    rules += `1. 这是实时通话，请保持口语化，模拟真人的说话习惯，语气自然。\n`;
+    // 「通话不写画面，外语附中文翻译」：只说话，不描写画面/环境音；说外语时每句带「中文翻译」
+    const callTranslateOnly = !!chat.callTranslateInsteadOfVisual;
+    if (callTranslateOnly) {
+        rules += `你只输出你说的话，不要描写画面、动作或环境音，也不要用括号写任何旁白。\n`;
+        rules += `2. 【中文翻译】你说的话不是中文时，每条声音都必须在原文后面用「」附上中文翻译，格式：[${chat.realName}的声音：{外语原文}「中文翻译」]，例如：[${chat.realName}的声音：Hey, you there?「喂，你在吗？」]。翻译只是给${chat.myName}看的字幕，不算你说出口的话。你说中文时就不用翻译。\n`;
+    } else {
+        rules += `${callType === 'video' ? '你需要同时描述画面/环境音和你的语音内容。' : '你需要描述环境音和你的语音内容。'}\n`;
+        rules += `2. 描述画面/环境音时，请使用描述性语言，第三人称视角，客观平然。`;
+    }
+    if (chat.bilingualModeEnabled && !callTranslateOnly) {
+        rules += `\n3. 【双语模式】\n`;
+        rules += `当你的角色的母语为中文以外的语言时（优先使用${chat.bilingualLanguage || '符合人设的外语'}），你的**声音消息**回复**必须**严格遵循双语模式下的普通消息格式：[${chat.realName}的声音：{外语原文}「中文翻译」],例如: [${chat.realName}的声音：Of course, I'd love to.「当然，我很乐意。」],中文翻译文本视为系统自翻译，不视为角色的原话;当你的角色想要说中文时，需要根据你的角色设定自行判断对于中文的熟悉程度来造句，并使用普通声音消息的标准格式: [${chat.realName}的声音：{中文消息内容}] 。这条规则的优先级非常高，请务必遵守。格式为：[${chat.realName}的声音：{外语原文}「中文翻译」]。\n`;
+        rules += `例如：[${chat.realName}的声音：Hello, how are you?「你好，最近怎么样？」]\n`;
+        rules += `仅有声音消息需要翻译，画面/环境音消息还是以中文输出。`;
+    }
+    const langTag = (chat.callSpeechLanguage || '').trim() ? `（${chat.callSpeechLanguage.trim()}）` : '';
+    let format;
+    if (callTranslateOnly) {
+        format = `[${chat.realName}的声音：${chat.realName}说话的内容${langTag}「中文翻译」]（说中文时不加翻译）\n`;
+    } else {
+        format = `${callType === 'video' ? `[${chat.realName}的画面/环境音：描述画面动作或环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${langTag}]` : `[${chat.realName}的环境音：描述环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${langTag}]`}\n`;
+    }
+    return { rules, format };
+}
+
+// 编辑框里显示的默认文字：名字换成占位符，规则和输出格式拼成一整段
+function buildCallRulesEditorDefault(chat, callType = 'voice') {
+    const d = buildCallRulesDefault({ ...chat, realName: '{{角色名}}', myName: '{{我的名字}}' }, callType);
+    return `${d.rules.replace(/\s*$/, '\n')}\n【输出格式】\n请严格按照以下格式输出（可以发送多条）：\n${d.format}`.trim();
+}
+
+function fillCallRulesPlaceholders(text, chat) {
+    return String(text).replace(/\{\{角色名\}\}/g, chat.realName || '').replace(/\{\{我的名字\}\}/g, chat.myName || '');
+}
+window.buildCallRulesEditorDefault = buildCallRulesEditorDefault;
+
 async function getCallReply(chat, callType, callContext, onStreamUpdate, options = {}) {
     const callFeature = typeof VideoCallModule !== 'undefined' && VideoCallModule.state.realCameraActive && VideoCallModule.state.lastCapturedFrame ? 'callVision' : 'call';
     let apiConfig = typeof getApiConfigForFeature === 'function' ? getApiConfigForFeature(callFeature, db.apiSettings, chat) : db.apiSettings;
@@ -282,24 +322,11 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         else OVO_CALL_PROMPT_BASE.set(chat.id, { key: callCacheKey, text: systemPrompt });
     }
 
-    systemPrompt += `【重要规则】\n`;
-    systemPrompt += `1. 这是实时通话，请保持口语化，模拟真人的说话习惯，语气自然。\n`;  
-    // 「通话不写画面，外语附中文翻译」：只说话，不描写画面/环境音；说外语时每句带「中文翻译」
+    // 通话规则和输出格式：聊天设置里可以自己改（callRulesCustom），留空就用下面的默认
+    const callRulesDefault = buildCallRulesDefault(chat, callType);
     const callTranslateOnly = !!chat.callTranslateInsteadOfVisual;
-    if (callTranslateOnly) {
-        systemPrompt += `你只输出你说的话，不要描写画面、动作或环境音，也不要用括号写任何旁白。\n`;
-        systemPrompt += `2. 【中文翻译】你说的话不是中文时，每条声音都必须在原文后面用「」附上中文翻译，格式：[${chat.realName}的声音：{外语原文}「中文翻译」]，例如：[${chat.realName}的声音：Hey, you there?「喂，你在吗？」]。翻译只是给${chat.myName}看的字幕，不算你说出口的话。你说中文时就不用翻译。\n`;
-    } else {
-    systemPrompt += `${callType === 'video' ? '你需要同时描述画面/环境音和你的语音内容。' : '你需要描述环境音和你的语音内容。'}\n`;
-    systemPrompt += `2. 描述画面/环境音时，请使用描述性语言，第三人称视角，客观平然。`;
-    }
-
-    if (chat.bilingualModeEnabled && !callTranslateOnly) {
-        systemPrompt += `\n3. 【双语模式】\n`;
-        systemPrompt += `当你的角色的母语为中文以外的语言时（优先使用${chat.bilingualLanguage || '符合人设的外语'}），你的**声音消息**回复**必须**严格遵循双语模式下的普通消息格式：[${chat.realName}的声音：{外语原文}「中文翻译」],例如: [${chat.realName}的声音：Of course, I'd love to.「当然，我很乐意。」],中文翻译文本视为系统自翻译，不视为角色的原话;当你的角色想要说中文时，需要根据你的角色设定自行判断对于中文的熟悉程度来造句，并使用普通声音消息的标准格式: [${chat.realName}的声音：{中文消息内容}] 。这条规则的优先级非常高，请务必遵守。格式为：[${chat.realName}的声音：{外语原文}「中文翻译」]。\n`;
-        systemPrompt += `例如：[${chat.realName}的声音：Hello, how are you?「你好，最近怎么样？」]\n`;
-        systemPrompt += `仅有声音消息需要翻译，画面/环境音消息还是以中文输出。`;
-    }
+    const callRulesCustom = typeof chat.callRulesCustom === 'string' && chat.callRulesCustom.trim() ? fillCallRulesPlaceholders(chat.callRulesCustom, chat) : '';
+    systemPrompt += callRulesCustom ? callRulesCustom.replace(/\s*$/, '\n') : callRulesDefault.rules;
 
     // === 真实摄像头模式提示词注入 ===
     const realCameraActive = typeof VideoCallModule !== 'undefined' && VideoCallModule.state.realCameraActive;
@@ -322,16 +349,15 @@ async function getCallReply(chat, callType, callContext, onStreamUpdate, options
         systemPrompt += `每次回复都必须包含恰好一条画面生图指令，放在回复最前面。\n\n`;
     }
 
-    const _callLangTag = (chat.callSpeechLanguage || '').trim() ? `（${chat.callSpeechLanguage.trim()}）` : '';
+    if (callRulesCustom) {
+        if (_vcImageEnabled) systemPrompt += `[${chat.realName}的画面生图：{{english, danbooru, tags}}]（每次必须恰好输出一条，放在最前面）\n`;
+    } else {
     systemPrompt += `【输出格式】\n`;
     systemPrompt += `请严格按照以下格式输出（可以发送多条）：\n`;
     if (_vcImageEnabled) {
         systemPrompt += `[${chat.realName}的画面生图：{{english, danbooru, tags}}]（每次必须恰好输出一条）\n`;
     }
-    if (callTranslateOnly) {
-        systemPrompt += `[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}「中文翻译」]（说中文时不加翻译）\n`;
-    } else {
-    systemPrompt += `${callType === 'video' ? `[${chat.realName}的画面/环境音：描述画面动作或环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]` : `[${chat.realName}的环境音：描述环境声音]\n[${chat.realName}的声音：${chat.realName}说话的内容${_callLangTag}]`}\n`;
+    systemPrompt += callRulesDefault.format;
     }
 
     // 2. 构建消息历史

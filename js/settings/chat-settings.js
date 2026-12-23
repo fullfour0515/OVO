@@ -2290,6 +2290,60 @@ function loadSettingsToSidebar() {
             if (box) box.checked = !!e.callTranslateInsteadOfVisual;
         })();
         (function () {
+            // 通话提示词：通话里的【重要规则】和【输出格式】，可以自己改，恢复默认就回到原样
+            let wrap = document.getElementById('setting-call-rules-wrap');
+            if (!wrap) {
+                const anchorRow = document.getElementById('setting-call-translate-instead-of-visual')?.closest('.kkt-item');
+                if (!anchorRow) return;
+                wrap = document.createElement('div');
+                wrap.id = 'setting-call-rules-wrap';
+                wrap.innerHTML = '<div class="kkt-item kkt-item-clickable" id="setting-call-rules-toggle" style="cursor:pointer;"><div class="kkt-item-label">通话提示词<div id="setting-call-rules-state" style="font-size:12px;opacity:.6;margin-top:2px;"></div></div><div class="kkt-item-control"><span class="kkt-arrow" id="setting-call-rules-arrow">›</span></div></div>'
+                    + '<div id="setting-call-rules-panel" style="display:none;padding:4px 16px 12px;">'
+                    + '<div style="font-size:12px;opacity:.6;margin-bottom:6px;line-height:1.5;">打电话时发给他的规则和输出格式。{{角色名}}、{{我的名字}} 会自动换成名字。改了以后语音和视频通话都用这一段；输出格式那几行要保留中括号的写法，不然通话里显示不出来。世界书、人设、记忆照常带上，不用写在这里。</div>'
+                    + '<textarea id="setting-call-rules-text" style="width:100%;box-sizing:border-box;min-height:260px;border:1px solid rgba(0,0,0,.12);border-radius:10px;padding:10px;font-size:13px;line-height:1.5;background:transparent;color:inherit;resize:vertical;"></textarea>'
+                    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">'
+                    + '<button type="button" id="setting-call-rules-reset" class="btn btn-small btn-secondary" style="margin:0;padding:6px 14px;">恢复默认</button>'
+                    + '<button type="button" id="setting-call-rules-save" class="btn btn-small" style="margin:0;padding:6px 14px;">保存</button>'
+                    + '</div></div>';
+                anchorRow.after(wrap);
+                const panel = wrap.querySelector('#setting-call-rules-panel');
+                const text = wrap.querySelector('#setting-call-rules-text');
+                const currentChar = () => db.characters.find(c => c.id === currentChatId);
+                const defaultText = ch => (typeof window.buildCallRulesEditorDefault === 'function' ? window.buildCallRulesEditorDefault(ch, 'voice') : '');
+                wrap.querySelector('#setting-call-rules-toggle').addEventListener('click', () => {
+                    const open = panel.style.display === 'none';
+                    panel.style.display = open ? '' : 'none';
+                    wrap.querySelector('#setting-call-rules-arrow').style.transform = open ? 'rotate(90deg)' : '';
+                });
+                wrap.querySelector('#setting-call-rules-save').addEventListener('click', async () => {
+                    const ch = currentChar();
+                    if (!ch) return;
+                    const val = text.value.trim();
+                    ch.callRulesCustom = !val || val === defaultText(ch).trim() ? '' : val;
+                    if (!val) text.value = defaultText(ch);
+                    wrap.refreshCallRules(ch);
+                    try { await saveCharacter(ch.id); showToast(ch.callRulesCustom ? '通话提示词已保存' : '和默认一样，按默认用'); }
+                    catch (error) { showToast('没存上，再点一次试试'); }
+                });
+                wrap.querySelector('#setting-call-rules-reset').addEventListener('click', async () => {
+                    const ch = currentChar();
+                    if (!ch) return;
+                    ch.callRulesCustom = '';
+                    text.value = defaultText(ch);
+                    wrap.refreshCallRules(ch);
+                    try { await saveCharacter(ch.id); showToast('已恢复默认'); }
+                    catch (error) { showToast('没存上，再点一次试试'); }
+                });
+                wrap.refreshCallRules = ch => {
+                    wrap.querySelector('#setting-call-rules-state').textContent = ch && ch.callRulesCustom ? '已自定义' : '默认';
+                };
+            }
+            const custom = typeof e.callRulesCustom === 'string' && e.callRulesCustom.trim() ? e.callRulesCustom : '';
+            const ta = document.getElementById('setting-call-rules-text');
+            if (ta) ta.value = custom || (typeof window.buildCallRulesEditorDefault === 'function' ? window.buildCallRulesEditorDefault(e, 'voice') : '');
+            wrap.refreshCallRules(e);
+        })();
+        (function () {
             let box = document.getElementById('setting-plain-text-replies');
             if (!box) {
                 const anchor = document.getElementById('setting-reply-count-enabled')?.closest('.kkt-item') || document.getElementById('setting-video-call-enabled')?.closest('.kkt-item');
