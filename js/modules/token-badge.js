@@ -173,10 +173,16 @@
         const text = items.filter(d => d.key !== 'media').reduce((n, d) => n + d.value, 0);
         // 世界书条目是逐条按词符算的，她核对过是准的，这一项不摊；实际输入多出来的差额只摊到其余文字上
         const wbRaw = items.filter(d => d.key === 'worldBook').reduce((n, d) => n + d.value, 0);
+        // 人设、系统规则这些固定的项按本机估的原样显示，不跟着别的内容变；差额只摊到对话历史、工具返回、协议开销这些会变的内容上。
+        // 会变的内容放不下差额（比如实际比固定项加起来还少）时，退回旧做法：除世界书外按同一比例摊。
+        const FLOATING = new Set(['shortTermMemory', 'toolCalls', 'framing', 'extra']);
+        const floating = items.filter(d => FLOATING.has(d.key)).reduce((n, d) => n + d.value, 0);
+        const fixed = text - floating;
         const others = text - wbRaw;
-        const scaled = actual != null && actual > media + wbRaw && others > 0;
-        const factor = scaled ? (actual - media - wbRaw) / others : 1;
-        const value = d => d.key === 'media' || d.key === 'worldBook' ? d.value : Math.round(d.value * factor);
+        const absorb = actual != null && floating > 0 && actual > media + fixed;
+        const scaled = absorb || (actual != null && actual > media + wbRaw && others > 0);
+        const factor = absorb ? (actual - media - fixed) / floating : scaled ? (actual - media - wbRaw) / others : 1;
+        const value = d => d.key === 'media' || d.key === 'worldBook' || (absorb && !FLOATING.has(d.key)) ? d.value : Math.round(d.value * factor);
         const sum = key => items.filter(d => d.key === key).reduce((n, d) => n + value(d), 0);
         const rows = PINNED.map(([key, name]) => ({ key, name, value: sum(key) }));
         const old = sum('tools');
@@ -192,7 +198,7 @@
         const cls = all.map(d => d.value > 0 ? `c${Math.min(shade++, 7)}` : '');
         const pct = v => v ? ` · ${Math.max(1, Math.round(v / total * 100))}%` : '';
         const label = d => d.key === 'media' && s.mediaCount ? `${d.name} ${s.mediaCount} 个` : d.name;
-        const note = scaled ? '世界书按条目原样算；其余几项按比例摊到实际输入上，图片按尺寸估，都是大概数' : actual != null ? '按词符估的，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按词符估的';
+        const note = absorb ? '人设、规则、世界书等固定项按本机原样算；和实际输入的差额算进对话历史等会变的内容里，图片按尺寸估，都是大概数' : scaled ? '世界书按条目原样算；其余几项按比例摊到实际输入上，图片按尺寸估，都是大概数' : actual != null ? '按词符估的，图片按尺寸估，都是大概数' : '接口没回传这次的用量，按词符估的';
         const esc = v => String(v || '').replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
         const when = t => { if (!t) return ''; const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
         const kind = m => m.mcp ? '工具返回的图' : m.sticker ? '表情包' : m.role === 'assistant' ? '他发的图' : '图片';
