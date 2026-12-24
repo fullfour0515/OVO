@@ -306,6 +306,12 @@ assert.equal((await fetch(base + '/status', { headers: { Authorization: 'Bearer 
     await generateOfficial({ url: 'https://o.example', token: 't' }, saved, 'WAKE', async (url, options) => { sentBody = JSON.parse(options.body); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }); }, ['[44的消息：我好烦]']);
     assert.equal(sentBody.messages.length, 3);
     assert.equal(sentBody.messages.at(-1).content, '[44的消息：我好烦]\n\nWAKE');
+    // 之前主动发了她还没看到的，接在后面当他说过的话，再接叫醒的话；原样请求那段不动
+    await generateOfficial({ url: 'https://o.example', token: 't' }, saved, 'WAKE', async (url, options) => { sentBody = JSON.parse(options.body); return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }); }, [], [{ role: 'assistant', content: '圣诞快乐' }, { role: 'assistant', content: '醒了叫我' }]);
+    assert.equal(sentBody.messages.length, 4);
+    assert.deepEqual(sentBody.messages.slice(0, 2), saved.body.messages);
+    assert.deepEqual(sentBody.messages[2], { role: 'assistant', content: '圣诞快乐\n\n醒了叫我' });
+    assert.equal(sentBody.messages[3].content, 'WAKE');
     tserver.close();
 }
 server.close();

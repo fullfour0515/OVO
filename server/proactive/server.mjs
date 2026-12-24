@@ -180,7 +180,7 @@ export function buildPrompt(state, now, { manual = false, open = false, lastMess
     if (state.lastSkipAt && state.lastSkipAt > since) lines.push(`（${describeGap(now - state.lastSkipAt)}前也问过你一次，那次你选了不发。）`);
     lines.push(SKIP_RULE);
     const instruction = `${lines.join('\n')}\n\n现在时间：${describeNow(now, settings.timezone)}（以这个时间为准）`;
-    return { system: snapshot.systemPrompt, instruction, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
+    return { system: snapshot.systemPrompt, instruction, pending, messages: mergeRoles([...snapshot.messages, ...pending, { role: 'user', content: instruction }]) };
 }
 
 // 正文里混着的 <thinking>/<think> 拆出来，不丢
@@ -429,13 +429,17 @@ export class CaptureStore {
 // 缓存一小时；capturedAt 超过 55 分钟就别指望命中，回退中转
 export const CAPTURE_FRESH_MS = 55 * 60000;
 
-export async function generateOfficial(official, capture, instruction, fetchImpl = fetch, notes = []) {
+export async function generateOfficial(official, capture, instruction, fetchImpl = fetch, notes = [], pending = []) {
     const body = structuredClone(capture.body);
     for (const key of Object.keys(body)) if (key.startsWith('__')) delete body[key];
     body.stream = false;
     // 存下这份请求之后她又发的话，跟叫醒的话放在同一条里，前面整段不动，缓存照样读
     const content = notes.length ? `${notes.join('\n')}\n\n${instruction}` : instruction;
-    body.messages = [...body.messages, { role: 'user', content }];
+    // 他之前主动发了、她还没看到的那几条，接在原样请求后面（跟中转通道一样当成他说过的话），
+    // 不然他每次醒来都不知道自己已经说过什么。只往后接，前面整段不动，缓存照样读
+    const earlier = (pending || []).map(m => String(m && m.content || '').trim()).filter(Boolean);
+    const tail = earlier.length ? [{ role: 'assistant', content: earlier.join('\n\n') }] : [];
+    body.messages = [...body.messages, ...tail, { role: 'user', content }];
     const data = await callApi(fetchImpl, official.url.replace(/\/+$/, '') + '/v1/messages',
         { 'Content-Type': 'application/json', Authorization: 'Bearer ' + official.token }, body);
     const blocks = data?.content || [];
@@ -487,7 +491,7 @@ export async function runOnce(context, { force = false, now = Date.now(), fetchI
             && capture.chatId === state.snapshot.chatId && now - (capture.capturedAt || 0) < CAPTURE_FRESH_MS;
         if (captureFresh) {
             try {
-                ({ text, thinking, usage } = await generateOfficial(context.official, capture, prompt.instruction, fetchImpl, notesAfter(state, capture.chatId, capture.capturedAt)));
+                ({ text, thinking, usage } = await generateOfficial(context.official, capture, prompt.instruction, fetchImpl, notesAfter(state, capture.chatId, capture.capturedAt), prompt.pending));
                 via = 'official';
             } catch (error) {
                 console.warn('官号通道生成失败，回退中转：', error.message);
