@@ -13,6 +13,10 @@
     let pulling = false;
     let pullingSince = 0;   // 上一次拉取开始的时间；iOS 锁屏时请求会被冻住，冻住的那次不能一直占着位
     let pullAgain = false;  // 拉取进行中又被叫了一次：这次拉完马上再拉一遍
+    // 同一个浏览器里开着两个 OVO 页面时，只让一个拉收件箱：另一个看到锁还新鲜就等下一轮
+    const PULL_LOCK_KEY = 'ovo_proactive_pull_lock_v1';
+    const PULL_STALL_MS = 120000; // 拉取超过这么久没有任何进展才算卡死（iOS 锁屏冻住的请求），每入库一条都会续上
+    const instanceId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     let heartbeatTimer = null, pollTimer = null;
 
     function settings() {
@@ -422,7 +426,19 @@
 
     // 正在入库的条目：存库慢的时候（大聊天要几十秒）下一次拉取可能撞上同一条，先记一笔别插两遍
     const handling = new Set();
-    const inHistory = (chat, id) => Array.isArray(chat && chat.history) && chat.history.some(m => m && m.proactiveItemId === id);
+    // 正在入库的主动消息：chatId → 打 id 的函数。saveCharacter 每次真正写库前都会叫 beforeChatSave，
+    // 不管是 handleAiReplyContent 末尾的存库、气泡未读数的存库还是别的，写进库的那份都已经带着 proactiveItemId
+    const pendingStamps = new Map();
+    function beforeChatSave(record) {
+        const stamp = record && pendingStamps.get(record.id);
+        if (stamp) stamp();
+    }
+    // 入库到一半（带 proactivePartial）的不算已入库：下次拉取先清掉半截再整条重插
+    const inHistory = (chat, id) => Array.isArray(chat && chat.history) && chat.history.some(m => m && m.proactiveItemId === id && !m.proactivePartial);
+    function dropPartial(chat, id) {
+        if (!Array.isArray(chat && chat.history)) return;
+        if (chat.history.some(m => m && m.proactiveItemId === id && m.proactivePartial)) chat.history = chat.history.filter(m => !(m && m.proactiveItemId === id));
+    }
 
     function doneIds() { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch (_) { return new Set(); } }
     function rememberDone(ids) { localStorage.setItem(DONE_KEY, JSON.stringify([...ids].slice(-200))); }
@@ -512,16 +528,35 @@
         };
     }
 
+    function readPullLock() { try { return JSON.parse(localStorage.getItem(PULL_LOCK_KEY) || 'null'); } catch (_) { return null; } }
+    function holdPullLock() {
+        const lock = readPullLock();
+        if (lock && lock.id !== instanceId && Date.now() - (Number(lock.t) || 0) < PULL_STALL_MS) return false;
+        try { localStorage.setItem(PULL_LOCK_KEY, JSON.stringify({ id: instanceId, t: Date.now() })); } catch (_) {}
+        return readPullLock()?.id === instanceId;
+    }
+    function releasePullLock() {
+        try { if (readPullLock()?.id === instanceId) localStorage.removeItem(PULL_LOCK_KEY); } catch (_) {}
+    }
+    // 每往前走一步就续一下：本页的「卡死」判断和跨页面的锁都按最后一次进展算，不按开始时间算
+    function pullProgress() {
+        pullingSince = Date.now();
+        try { if (readPullLock()?.id === instanceId) localStorage.setItem(PULL_LOCK_KEY, JSON.stringify({ id: instanceId, t: pullingSince })); } catch (_) {}
+    }
+
     async function pullInbox() {
         if (!ready() || typeof db === 'undefined' || !Array.isArray(db.characters) || typeof handleAiReplyContent !== 'function') return 0;
-        if (pulling && Date.now() - pullingSince < 45000) { pullAgain = true; return 0; }
+        // 正在拉就排队，不并发；只有很久没有进展（请求被冻住）才放下一次进来
+        if (pulling && Date.now() - pullingSince < PULL_STALL_MS) { pullAgain = true; return 0; }
+        if (!holdPullLock()) { pullAgain = false; return 0; }
         pulling = true;
         pullingSince = Date.now();
         pullAgain = false;
         try {
             const { items = [], skips = [] } = await request('/inbox');
+            pullProgress();
             if (!items.length && !(Array.isArray(skips) && skips.length)) return 0;
-            const done = doneIds();
+            let done = doneIds();
             const taken = [];
             let shown = 0;
             // 消息和「选了不发」按时间排在一起入库
@@ -530,6 +565,8 @@
                 ...(Array.isArray(skips) ? skips : []).filter(skip => skip && typeof skip.id === 'string').map(skip => ({ skip, at: Number(skip.at) || 0 }))
             ].sort((a, b) => a.at - b.at);
             for (const entry of queue) {
+                pullProgress();
+                done = new Set([...done, ...doneIds()]); // 别的页面或上一次没拉完的已经记下的，也算
                 if (entry.skip) {
                     const skip = entry.skip;
                     const chat = db.characters.find(c => c.id === skip.chatId);
@@ -561,7 +598,18 @@
                     taken.push(item.id);
                     continue;
                 }
+                dropPartial(chat, item.id);
                 const before = new Set((chat.history || []).map(m => m.id));
+                // 这一条新进来的气泡：打上 proactiveItemId、改回服务器生成的时间。
+                // 在 handleAiReplyContent 里面每次存库之前都先打一遍，所以哪怕中途被杀，库里的那份也带着 id，下次拉取认得出来，不会再插一份
+                const stampAdded = (final = false) => {
+                    const fresh = (chat.history || []).filter(m => m && !before.has(m.id));
+                    fresh.forEach((m, i) => {
+                        m.timestamp = (Number(item.createdAt) || m.timestamp) + i; m.fromProactiveServer = true; m.proactiveItemId = item.id;
+                        if (final) delete m.proactivePartial; else m.proactivePartial = true;
+                    });
+                    return fresh;
+                };
                 // 他在主动消息里调过的工具，按 调用→返回(含图)→正文 的顺序先入库，
                 // 用跟在线时一样的工具卡片，之后几轮照常带进上下文，编辑回复时也照常能清掉。
                 traceCards(item).forEach(card => chat.history.push(card));
@@ -570,10 +618,11 @@
                 // VPS 发的时候已经推过一次了，拉回来入库不再弹本地通知
                 window.__ovoProactivePulling = (window.__ovoProactivePulling || 0) + 1;
                 try {
+                    pendingStamps.set(item.chatId, () => stampAdded(false));
                     await handleAiReplyContent(raw, chat, item.chatId, 'private', true, false, { proactiveServer: true, createdAt: item.createdAt });
                 } finally { window.__ovoProactivePulling--; }
-                const added = (chat.history || []).filter(m => !before.has(m.id));
-                added.forEach((m, i) => { m.timestamp = item.createdAt + i; m.fromProactiveServer = true; m.proactiveItemId = item.id; });
+                pendingStamps.set(item.chatId, () => stampAdded(true));
+                const added = stampAdded(true);
                 stampTokens(item, added);
                 // 先画出来再存：手机刚解锁时存库可能慢，不让气泡等存库
                 if (typeof currentChatId !== 'undefined' && currentChatId === item.chatId && typeof renderMessages === 'function') renderMessages(false, true);
@@ -582,12 +631,13 @@
                 rememberDone(done);
                 taken.push(item.id);
                 shown++;
-                } finally { handling.delete(item.id); }
+                } finally { handling.delete(item.id); pendingStamps.delete(item.chatId); }
             }
             await request('/ack', 'POST', { ids: taken });
             return shown;
         } finally {
             pulling = false;
+            releasePullLock();
             if (pullAgain) { pullAgain = false; setTimeout(() => pullInbox().catch(error => console.warn('[OvoProactive] 拉取失败', error.message)), 300); }
         }
     }
@@ -787,5 +837,5 @@
         return sync().then(() => { if (next.enabled) onVisible(); return true; });
     }
 
-    window.OvoProactive = { capture, captureRequest, afterReply, sync, touch, userSent, pullInbox, settings, patch, historySaved };
+    window.OvoProactive = { beforeChatSave, capture, captureRequest, afterReply, sync, touch, userSent, pullInbox, settings, patch, historySaved };
 })();

@@ -427,6 +427,8 @@ const saveSingleChatRecord = async (table, collection, id, queueMap, label) => {
                 state.requested = false;
                 const record = collection.find(item => item.id === id);
                 if (!record) return false;
+                // 主动消息正在入库时：存库前先给新气泡打上来源 id，中途被杀也不会下次再插一份
+                if (table !== dexieDB.groups) { try { window.OvoProactive?.beforeChatSave?.(record); } catch (_) { /* 不影响保存 */ } }
                 // 每次存聊天记下花了多久（含排队），存储分析页能看到；超过 2 秒才记，免得刷掉有用的
                 const startedAt = Date.now();
                 try {
