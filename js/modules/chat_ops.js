@@ -717,7 +717,19 @@ async function saveMessageEdit() {
     // 编辑了他的某条回复：这一轮里的工具返回不再进上下文（卡片保留），给上下文瘦身
     const trimmedCards = trimToolResultsOfTurn(chat, editId);
     if (rollSnapshot) window.OvoRerollPager.keepOriginalOnEdit(chat, rollSnapshot);
-    const saved = editType === 'group' ? await saveGroup(chat.id) : await saveCharacter(chat.id);
+    // 先关编辑框、画出改好的样子，再在后台存库。大聊天存一次可能要几十秒，
+    // 以前要等存完才关框，看起来就是点了保存没反应
+    const stillEditing = currentChatType === editType && currentChatId === chat.id && editingMessageId === editId;
+    if (stillEditing) {
+        currentPage = 1;
+        renderMessages(false, true);
+        renderChatList();
+        cancelMessageEdit();
+    }
+    const slowTimer = setTimeout(() => showToast('正在保存，聊天记录大，要等一会儿'), 4000);
+    let saved;
+    try { saved = editType === 'group' ? await saveGroup(chat.id) : await saveCharacter(chat.id); }
+    finally { clearTimeout(slowTimer); }
     if (saved === false) {
         if (rollSnapshot) window.OvoRerollPager.undoKeepOriginal(chat, rollSnapshot);
         trimmedCards.forEach(({ message, card }) => { message.mcpActivity = card; });
@@ -727,16 +739,13 @@ async function saveMessageEdit() {
             for (const key of Object.keys(target)) delete target[key];
             Object.assign(target, originalMessage);
         }
-        showToast('消息保存失败，编辑内容已保留，请重试');
+        if (currentChatType === editType && currentChatId === chat.id) { renderMessages(false, true); renderChatList(); }
+        // 改的字放进剪贴板，免得白打
+        try { await navigator.clipboard?.writeText(newText); showToast('消息没存上，已恢复原样；你改的内容已复制，可以再编辑一次粘贴'); }
+        catch (_) { showToast('消息没存上，已恢复原样，请再编辑一次'); }
         return;
     }
     window.InteractiveMessages?.clearDraft(editId, editType, chat.id);
-    if (currentChatType !== editType || currentChatId !== chat.id || editingMessageId !== editId) return;
-    currentPage = 1;
-    renderMessages(false, true);
-    renderChatList();
-    
-    cancelMessageEdit();
 }
 
 function cancelMessageEdit() {

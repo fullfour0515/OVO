@@ -1050,10 +1050,15 @@ function setupStorageAnalysisScreen() {
         // 追加配额进度条
         if (navigator.storage && navigator.storage.estimate) {
             try {
-                const { usage, quota } = await navigator.storage.estimate();
-                const usedMB = (usage / 1024 / 1024).toFixed(1);
+                const est = typeof window.ovoStorageEstimate === 'function' ? await window.ovoStorageEstimate() : null;
+                const { usage, quota } = est || await navigator.storage.estimate();
+                // 开久了系统读数会虚高：按这次打开时的读数算真实用量，虚高的另外说明
+                const inflated = !!(est && est.inflated);
+                const realUsage = inflated ? est.baseline : usage;
+                const usedMB = (realUsage / 1024 / 1024).toFixed(1);
                 const totalMB = (quota / 1024 / 1024).toFixed(0);
-                const pct = Math.min(100, (usage / quota) * 100);
+                const pct = Math.min(100, (realUsage / quota) * 100);
+                const inflatedNote = inflated ? `<div style="font-size:12px;color:#888;margin-top:4px;">系统现在显示 ${(usage / 1024 / 1024).toFixed(0)} MB，是 OVO 开久了记账虚高，数据实际没涨；划掉重开就恢复。</div>` : '';
                 const color = pct > 90 ? '#f44336' : pct > 70 ? '#ff9800' : '#4caf50';
 
                 // 移除旧的进度条节点，避免重复渲染
@@ -1069,7 +1074,7 @@ function setupStorageAnalysisScreen() {
                         <div style="width:${pct.toFixed(1)}%;background:${color};height:100%;border-radius:4px;transition:width .3s;"></div>
                     </div>
                     <div style="font-size:12px;color:${color};">已使用 ${usedMB} MB / 约 ${totalMB} MB（${pct.toFixed(1)}%）</div>
-                    ${pct > 90 ? '<div style="font-size:12px;color:#f44336;margin-top:4px;">⚠️ 空间即将耗尽，请导出备份并清理数据！</div>' : ''}
+                    ${pct > 90 ? '<div style="font-size:12px;color:#f44336;margin-top:4px;">⚠️ 空间即将耗尽，请导出备份并清理数据！</div>' : ''}${inflatedNote}
                 `;
                 
                 const statusContainer = document.getElementById('storage-persistence-status');

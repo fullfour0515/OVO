@@ -201,6 +201,21 @@ function initDatabase() {
 let saveDataPromise = null;
 let saveDataRequestedWhileRunning = false;
 let lastQuotaWarningAt = -Infinity;
+// iPhone 上 OVO 开得越久，系统算的「已用存储」越虚高（每存一次大聊天都往上加，划掉重开才归位），
+// 实际数据并没涨。所以记下这次打开时的读数当基准：真满了按基准提醒，虚高只在这次打开里轻轻提醒一次。
+let ovoStorageBaseline = null;
+let ovoInflatedNoticeShown = false;
+async function ovoStorageEstimate() {
+    if (!navigator.storage || !navigator.storage.estimate) return null;
+    const { usage = 0, quota = 0 } = await navigator.storage.estimate();
+    if (ovoStorageBaseline == null) ovoStorageBaseline = usage;
+    const baseline = Math.min(ovoStorageBaseline, usage);
+    const GB = 1024 * 1024 * 1024;
+    const inflated = usage - baseline > GB && usage > baseline * 2;
+    return { usage, quota, baseline, inflated, realUsage: inflated ? baseline : usage };
+}
+window.ovoStorageEstimate = ovoStorageEstimate;
+ovoStorageEstimate().catch(() => {});
 
 // 保存失败保留页面内容；只有真正的配额错误才提示容量不足。
 window.StorageSaveHealth = (() => {
@@ -248,13 +263,17 @@ const performFullSave = async () => {
     // 存储配额预检
     if (navigator.storage && navigator.storage.estimate) {
         try {
-            const { usage, quota } = await navigator.storage.estimate();
-            const pct = (usage / quota) * 100;
-            if (pct > 95 && Date.now() - lastQuotaWarningAt >= 30000) {
+            const est = await ovoStorageEstimate();
+            const realPct = est && est.quota ? (est.realUsage / est.quota) * 100 : 0;
+            const shownPct = est && est.quota ? (est.usage / est.quota) * 100 : 0;
+            if (realPct > 95 && Date.now() - lastQuotaWarningAt >= 10 * 60000) {
                 lastQuotaWarningAt = Date.now();
                 if (typeof showToast === 'function') {
-                    showToast(`⚠️ 存储空间已使用 ${pct.toFixed(0)}%，请立即导出备份！`, 6000);
+                    showToast(`⚠️ 存储空间已使用 ${realPct.toFixed(0)}%，请立即导出备份！`, 6000);
                 }
+            } else if (est && est.inflated && shownPct > 90 && !ovoInflatedNoticeShown) {
+                ovoInflatedNoticeShown = true;
+                if (typeof showToast === 'function') showToast('OVO 这次开得久了，手机算的存储用量虚高（数据其实没满），存东西会变慢。方便时划掉重开一下就好', 6000);
             }
         } catch (_) { /* 不阻断主流程 */ }
     }
