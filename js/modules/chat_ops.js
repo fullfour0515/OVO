@@ -409,6 +409,30 @@ function cancelQuoteReply() {
     previewBar.classList.remove('visible');
 }
 
+// 「普通消息不用套格式」开着时：长按他这一轮里的任何一个普通气泡，编辑框里出来的是这一轮连着的所有普通气泡，
+// 用空行分开；保存时再按空行拆回一个个气泡（多了就加，少了就删）。语音、表情包、引用、思考、工具卡片这些不算进来，碰到就停。
+let editingBubbleGroup = null;
+function ovoIsPlainBubble(m) {
+    if (!m || m.role !== 'assistant' || m.isThinking || m.isWithdrawn || m.quote || m.type || m.isStatusUpdate || m.hiddenFromDisplay || m.excludeFromContext) return false;
+    if (window.InteractiveMessages?.sourceOf(m)) return false;
+    if (Array.isArray(m.parts) && m.parts.some(part => part && part.type !== 'text')) return false;
+    return typeof m.content === 'string' && /^\[[^\[\]\n]*?的消息：[\s\S]*\]$/.test(m.content.trim());
+}
+function ovoBubbleGroupOf(chat, messageId) {
+    if (currentChatType !== 'private' || !chat || !chat.plainTextReplies) return null;
+    const history = chat.history || [];
+    const index = history.findIndex(m => m && m.id === messageId);
+    const target = history[index];
+    if (!ovoIsPlainBubble(target)) return null;
+    const same = m => ovoIsPlainBubble(m) && (m.proactiveItemId || '') === (target.proactiveItemId || '');
+    let start = index, end = index;
+    while (start > 0 && same(history[start - 1])) start--;
+    while (end < history.length - 1 && same(history[end + 1])) end++;
+    if (end === start) return null;
+    return history.slice(start, end + 1).map(m => m.id);
+}
+const ovoBubbleText = m => (m.content.trim().match(/^\[[^\[\]\n]*?的消息：([\s\S]*)\]$/) || [, m.content])[1].replace(/\[发送时间:.*?\]/g, '').trim();
+
 function startMessageEdit(messageId) {
     exitMultiSelectMode();
     editingMessageId = messageId;
@@ -426,7 +450,15 @@ function startMessageEdit(messageId) {
         contentToEdit = plainTextMatch[1].trim();
     }
     if (!window.InteractiveMessages?.sourceOf(message)) contentToEdit = contentToEdit.replace(/\[发送时间:.*?\]/g, '').trim();
-    
+
+    editingBubbleGroup = null;
+    const groupIds = ovoBubbleGroupOf(chat, messageId);
+    const groupFirst = groupIds ? chat.history.find(m => m.id === groupIds[0]) : null;
+    if (groupIds) {
+        editingBubbleGroup = { ids: groupIds, anchorId: messageId };
+        contentToEdit = groupIds.map(id => ovoBubbleText(chat.history.find(m => m.id === id))).join('\n\n');
+    }
+
     textarea.value = contentToEdit;
 
     const timestampInput = document.getElementById('message-edit-timestamp');
@@ -444,6 +476,15 @@ function startMessageEdit(messageId) {
     }
 
     window.InteractiveMessages?.setupEditor(message);
+    if (groupIds) {
+        const titleEl = modal.querySelector('h3');
+        if (titleEl) titleEl.textContent = `编辑这一轮（${groupIds.length} 个气泡，空行分开）`;
+        if (timestampInput && groupFirst) {
+            const d = new Date(groupFirst.timestamp);
+            timestampInput.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            timestampInput.dataset.originalValue = timestampInput.value;
+        }
+    }
     modal.classList.add('visible');
     textarea.focus();
 }
@@ -518,6 +559,10 @@ async function saveMessageEdit() {
         return;
     }
 
+    if (editingBubbleGroup && editingBubbleGroup.anchorId === editingMessageId && currentChatType === 'private'
+        && (document.getElementById('message-edit-html-mode')?.value || 'auto') !== 'html' && !isRawEditMode) {
+        return saveBubbleGroupEdit(chat, editingBubbleGroup, newText);
+    }
     const editType = currentChatType;
     const editId = editingMessageId;
     const htmlMode = document.getElementById('message-edit-html-mode')?.value || 'auto';
@@ -748,9 +793,73 @@ async function saveMessageEdit() {
     window.InteractiveMessages?.clearDraft(editId, editType, chat.id);
 }
 
+async function saveBubbleGroupEdit(chat, groupInfo, newText) {
+    const editId = editingMessageId;
+    const group = groupInfo.ids.map(id => chat.history.find(m => m && m.id === id)).filter(Boolean);
+    if (!group.length) { cancelMessageEdit(); return; }
+    const pieces = newText.split(/\n[ \t\u3000]*\n/).map(t => t.trim()).filter(Boolean);
+    if (!pieces.length) { cancelMessageEdit(); return; }
+    const historyBefore = chat.history.slice();
+    const originals = group.map(m => JSON.parse(JSON.stringify(m)));
+    const rollSnapshot = window.OvoRerollPager?.captureForEdit?.(chat, group[0].id) || null;
+    const prefix = (group[0].content.trim().match(/^(\[[^\[\]\n]*?的消息：)/) || [, `[${chat.realName}的消息：`])[1];
+    const tokenStats = [...group].reverse().find(m => m.tokenStats)?.tokenStats;
+    group.forEach(m => { delete m.tokenStats; });
+    const contentOf = piece => (/^\[[\s\S]*\]$/.test(piece) && typeof isPlainModeSpecialBracket === 'function' && isPlainModeSpecialBracket(piece)) ? piece : `${prefix}${piece}]`;
+    const result = [];
+    pieces.forEach((piece, i) => {
+        const content = contentOf(piece);
+        let m = group[i];
+        if (m) {
+            m.content = content;
+            if (m.parts) m.parts = [{ type: 'text', text: content }];
+        } else {
+            const last = result[result.length - 1];
+            m = { id: `msg_${Date.now()}_${Math.random()}`, role: 'assistant', content, parts: [{ type: 'text', text: content }], timestamp: last.timestamp + 1 };
+            ['proactiveItemId', 'fromProactiveServer', 'senderId'].forEach(k => { if (group[0][k] !== undefined) m[k] = group[0][k]; });
+        }
+        result.push(m);
+    });
+    // 换掉原来那一段：多出来的接在后面，少了的删掉
+    const startIndex = chat.history.indexOf(group[0]);
+    const endIndex = chat.history.indexOf(group[group.length - 1]);
+    chat.history.splice(startIndex, endIndex - startIndex + 1, ...result);
+    if (tokenStats) result[result.length - 1].tokenStats = tokenStats;
+    const timestampInput = document.getElementById('message-edit-timestamp');
+    if (timestampInput && timestampInput.value && timestampInput.value !== timestampInput.dataset.originalValue) {
+        const newTime = new Date(timestampInput.value).getTime();
+        if (!isNaN(newTime)) {
+            result.forEach((m, i) => { m.timestamp = newTime + i; });
+            chat.history.sort((a, b) => a.timestamp - b.timestamp);
+        }
+    }
+    recalculateChatStatus(chat);
+    const trimmedCards = trimToolResultsOfTurn(chat, result[0].id);
+    if (rollSnapshot) window.OvoRerollPager.keepOriginalOnEdit(chat, rollSnapshot);
+    if (currentChatType === 'private' && currentChatId === chat.id && editingMessageId === editId) {
+        currentPage = 1;
+        renderMessages(false, true);
+        renderChatList();
+        cancelMessageEdit();
+    }
+    const slowTimer = setTimeout(() => showToast('正在保存，聊天记录大，要等一会儿'), 4000);
+    let saved;
+    try { saved = await saveCharacter(chat.id); } finally { clearTimeout(slowTimer); }
+    if (saved === false) {
+        if (rollSnapshot) window.OvoRerollPager.undoKeepOriginal(chat, rollSnapshot);
+        trimmedCards.forEach(({ message, card }) => { message.mcpActivity = card; });
+        group.forEach((m, i) => { for (const key of Object.keys(m)) delete m[key]; Object.assign(m, originals[i]); });
+        chat.history = historyBefore;
+        if (currentChatId === chat.id) { renderMessages(false, true); renderChatList(); }
+        try { await navigator.clipboard?.writeText(newText); showToast('消息没存上，已恢复原样；你改的内容已复制，可以再编辑一次粘贴'); }
+        catch (_) { showToast('消息没存上，已恢复原样，请再编辑一次'); }
+    }
+}
+
 function cancelMessageEdit() {
     window.InteractiveMessages?.closeEditor();
     editingMessageId = null;
+    editingBubbleGroup = null;
     isRawEditMode = false; 
     const modal = document.getElementById('message-edit-modal');
     const deleteBtn = document.getElementById('debug-delete-msg-btn');
