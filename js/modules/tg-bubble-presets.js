@@ -105,7 +105,13 @@ ${S} .message-wrapper.received .message-bubble-row > .message-info > .message-av
   position: absolute !important; left: 0 !important; bottom: 0 !important; top: auto !important; margin: 0 !important;
   width: 38px !important; height: 38px !important; border-radius: 50% !important;
 }
-${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble-row > .message-info { visibility: hidden !important; }`
+${S} .message-wrapper.received:has(+ .message-wrapper.received:not(.ovo-think-wrap)) .message-bubble-row > .message-info { visibility: hidden !important; }
+/* 思维链小苹果挪到头像正上方（js/modules/think-tag-avatar.js 看这个变量） */
+${S} { --ovo-think-tag-place: avatar; }
+${S} .ovo-think-wrap.ovo-think-moved-avatar { display: none !important; }
+${S} .message-wrapper.received .message-bubble-row > .message-info > .ovo-think-tag.ovo-think-on-avatar {
+  position: absolute !important; left: 0 !important; bottom: 42px !important; min-width: 38px; padding: 0 2px; z-index: 2;
+}`
         },
         {
             glassTail: 'tg', name: 'TG·焦糖拿铁', desc: '奶咖暖棕毛玻璃，配秋冬棕色毛绒壁纸',
@@ -430,7 +436,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973", "km8qzj_34701", "1i15zs_34632"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542", "90x2pu_34270", "ii6pvp_34201"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535", "1uazmp6_34263", "c3a2st_34194"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540", "dnkpdi_34268", "v44pv5_34199"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494", "fk0ckv_34286", "1n0mc7c_34217"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474", "g57k14_34266", "1vmu84v_34197"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665", "1h4atcg_68785", "1lkn684_70513", "18fga6b_70444"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736", "jd06pd_52856", "1s10b74_54584", "ifga6v_54515"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973", "km8qzj_34701", "1i15zs_34632"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542", "90x2pu_34270", "ii6pvp_34201"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535", "1uazmp6_34263", "c3a2st_34194"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540", "dnkpdi_34268", "v44pv5_34199"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494", "fk0ckv_34286", "1n0mc7c_34217"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474", "g57k14_34266", "1vmu84v_34197"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665", "1h4atcg_68785", "1lkn684_70513", "18fga6b_70444"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736", "jd06pd_52856", "1s10b74_54584", "ifga6v_54515", "1q8comt_54515"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
