@@ -873,9 +873,9 @@ function renderCustomizeForm() {
             <div class="cust-field-item">
                 <div class="cust-field-item-row">
                     <span class="cust-field-label">字体大小缩放</span>
-                    <span id="font-size-value" style="font-weight:600; color:#0f172a;">${(db.fontSizeScale || 1.0).toFixed(1)}x</span>
+                    <span id="font-size-value" style="font-weight:600; color:#0f172a;">${String(+(db.fontSizeScale || 1.0).toFixed(2))}x</span>
                 </div>
-                <input type="range" id="font-size-slider" min="0.8" max="1.5" step="0.1" value="${db.fontSizeScale || 1.0}" style="width:100%; accent-color:#0f172a; margin:6px 0;">
+                <input type="range" id="font-size-slider" min="0.7" max="1.5" step="0.05" value="${db.fontSizeScale || 1.0}" style="width:100%; accent-color:#0f172a; margin:6px 0;">
             </div>
 
             <div class="cust-field-item">
@@ -1272,7 +1272,7 @@ margin-left: auto !important;
     if (fontSizeSlider) {
         fontSizeSlider.addEventListener('input', (e) => {
             const scale = parseFloat(e.target.value);
-            fontSizeValue.textContent = `${scale.toFixed(1)}x`;
+            fontSizeValue.textContent = `${String(+scale.toFixed(2))}x`;
             applyFontSize(scale);
         });
         fontSizeSlider.addEventListener('change', async (e) => {
