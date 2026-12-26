@@ -16,6 +16,9 @@
         `<circle cx='140' cy='64' r='2'/><circle cx='52' cy='80' r='2'/><circle cx='100' cy='150' r='2'/>` +
         `</svg>`) + "\")";
 
+    // 加号（遮罩用）：底栏左边「重回」键用
+    const PLUS = "url(\"data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#000' stroke-width='2' stroke-linecap='round'><path d='M12 5v14M5 12h14'/></svg>") + "\")";
+
     // 语音条的波形（遮罩用）
     const WAVE = "url(\"data:image/svg+xml," + encodeURIComponent(
         "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='20'>" +
@@ -399,6 +402,19 @@ ${S} #message-input { color: ${t.fieldFg} !important; background: transparent !i
 ${S} #message-input::placeholder { color: ${t.icon} !important; }
 ${S} .message-input-area .icon-btn { color: ${t.icon} !important; }
 ${S} .message-input-area .icon-btn.circle-bg { background: transparent !important; }
+/* 左边加号改成「重回」（图标还是加号）；功能键变透明，藏在输入框里表情包右边 */
+${S} #message-input-default > #quick-regenerate-btn { display: flex !important; order: 0; width: 32px; height: 32px; position: relative; background: transparent !important; }
+${S} #message-input-default > #quick-regenerate-btn svg { visibility: hidden !important; }
+${S} #message-input-default > #quick-regenerate-btn::before {
+  content: ''; position: absolute; inset: 0; background: ${t.icon};
+  -webkit-mask: ${PLUS} center / 22px 22px no-repeat; mask: ${PLUS} center / 22px 22px no-repeat; pointer-events: none;
+}
+${S} #message-input-default > .input-wrapper { order: 1; }
+${S} #message-input-default > #toggle-expansion-btn { order: 2; width: 28px !important; height: 36px !important; margin-left: -36px; position: relative; z-index: 2; opacity: 0 !important; background: transparent !important; }
+${S} #message-input-default > #get-reply-btn { order: 3; }
+${S} #message-input-default > #send-message-btn { order: 4; }
+${S} #message-input-default #sticker-toggle-btn { right: 30px !important; }
+${S} #message-input-default #message-input { padding-right: 62px !important; }
 ${S} #get-reply-btn circle { fill: ${t.dark ? '#2b5278' : 'transparent'}; }
 ${S} #get-reply-btn g { fill: ${t.dark ? '#fff' : t.icon}; }
 ${S} .typing-indicator { color: ${t.sub} !important; }
