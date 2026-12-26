@@ -402,7 +402,7 @@ ${S} #message-input { color: ${t.fieldFg} !important; background: transparent !i
 ${S} #message-input::placeholder { color: ${t.icon} !important; }
 ${S} .message-input-area .icon-btn { color: ${t.icon} !important; }
 ${S} .message-input-area .icon-btn.circle-bg { background: transparent !important; }
-/* 左边加号改成「重回」（图标还是加号）；功能键变透明，藏在输入框里表情包右边 */
+/* 左边加号改成「重回」（图标还是加号）；功能键变透明，藏在输入框里表情包左边 */
 ${S} #message-input-default > #quick-regenerate-btn { display: flex !important; order: 0; width: 32px; height: 32px; position: relative; background: transparent !important; }
 ${S} #message-input-default > #quick-regenerate-btn svg { visibility: hidden !important; }
 ${S} #message-input-default > #quick-regenerate-btn::before {
@@ -410,10 +410,9 @@ ${S} #message-input-default > #quick-regenerate-btn::before {
   -webkit-mask: ${PLUS} center / 22px 22px no-repeat; mask: ${PLUS} center / 22px 22px no-repeat; pointer-events: none;
 }
 ${S} #message-input-default > .input-wrapper { order: 1; }
-${S} #message-input-default > #toggle-expansion-btn { order: 2; width: 28px !important; height: 36px !important; margin-left: -36px; position: relative; z-index: 2; opacity: 0 !important; background: transparent !important; }
+${S} #message-input-default > #toggle-expansion-btn { order: 2; width: 28px !important; height: 36px !important; margin-left: -68px; margin-right: 32px; position: relative; z-index: 2; opacity: 0 !important; background: transparent !important; }
 ${S} #message-input-default > #get-reply-btn { order: 3; }
 ${S} #message-input-default > #send-message-btn { order: 4; }
-${S} #message-input-default #sticker-toggle-btn { right: 30px !important; }
 ${S} #message-input-default #message-input { padding-right: 62px !important; }
 ${S} #get-reply-btn circle { fill: ${t.dark ? '#2b5278' : 'transparent'}; }
 ${S} #get-reply-btn g { fill: ${t.dark ? '#fff' : t.icon}; }
@@ -431,7 +430,7 @@ ${S} .voice-transcript a, ${S} .message-bubble a { color: #6ab3f3 !important; }
 
     // 老版本的样式指纹：已经存进预设列表、或者已经套在聊天上的旧版，打开时换成新版。
     // 只换和旧版一字不差的；自己动过的不碰。以后再改样式：先把当前版每套的 fingerprint(css) 加进这里，再改。
-    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665", "1h4atcg_68785"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736", "jd06pd_52856"]};
+    const OLD_VERSIONS = {"TG·夜蓝": ["jivw28_26324", "afaph3_27993", "92ve04_28276", "166zbft_32480", "150uqo7_32973", "km8qzj_34701"], "TG·粉紫奶油": ["l594iy_25893", "1d403pp_27562", "3oa8im_27845", "pjlz8z_32049", "azzzwd_32542", "90x2pu_34270"], "TG·橘子汽水": ["6gkdeq_25886", "1dhoo85_27555", "1hl5uie_27838", "1je5cuz_32042", "15d16s5_32535", "1uazmp6_34263"], "TG·粉蓝汽水": ["1kf6em6_25891", "s41ruh_27560", "1cs5ngq_27843", "sltt7r_32047", "2ja9ft_32540", "dnkpdi_34268"], "TG·烟灰": ["x7jimt_25909", "4arylu_27578", "4ckxep_27861", "brsggc_32065", "xpp4hu_32558", "1su3yiq_38650", "1dbriv5_68494", "fk0ckv_34286"], "TG·百合粉": ["iv2esy_25889", "9058ad_27558", "1aeivye_27841", "197egh7_32045", "cw80lh_32538", "1u9s8lh_38630", "1rk4tqe_68474", "g57k14_34266"], "TG·焦糖拿铁": ["1m6owuo_32703", "1g1j2yo_32730", "mvao24_32730", "1x0el46_32729", "scawva_38821", "x6k0x1_68665", "1h4atcg_68785", "1lkn684_70513"], "TG·雾蓝": ["ih0lfr_32980", "c68fvc_33656", "rgsg0e_33980", "1x7tn81_33979", "9iq25k_40056", "zcmmjv_69900", "23fu3_47012", "ti1uy3_52736", "jd06pd_52856", "1s10b74_54584"]};
     function fingerprint(css) {
         const s = String(css || '').trim();
         let x = 5381;
