@@ -8,6 +8,8 @@
             const prev = wrap.previousElementSibling;
             // 移出上下文的调用行是藏起来的，苹果留在自己那一行
             if (!prev || !prev.classList.contains('mcp-activity-wrapper') || prev.classList.contains('mcp-context-trimmed')) return;
+            // 主题要求放头像上方、而且他这一组已经有回复了：交给 think-tag-avatar.js
+            if (window.OvoThinkAvatar && window.OvoThinkAvatar.claims(wrap)) return;
             const tag = wrap.querySelector('.ovo-think-tag');
             const line = prev.querySelector('.mcp-call-line');
             if (!tag || !line || prev.querySelector('.ovo-think-tag')) return;
@@ -17,6 +19,8 @@
             wrap.classList.add('ovo-think-moved');
         });
     }
+
+    window.OvoCallApple = { squeeze };
 
     function start() {
         const area = document.getElementById('message-area');

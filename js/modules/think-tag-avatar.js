@@ -20,9 +20,30 @@
         return last;
     }
 
+    function infoFor(wrap) {
+        const target = lastOfGroup(wrap);
+        const info = target && target.querySelector(':scope > .message-bubble-row > .message-info');
+        return info && !info.querySelector('.ovo-think-tag') ? info : null;
+    }
+
     function place(area) {
         const on = wanted();
         if (on) {
+            // 工具回合：苹果先被 call-apple.js 挤到「调用：」那一行了，等他的回复出来就接着挪到头像上
+            area.querySelectorAll('.mcp-has-apple > .mcp-call-apple').forEach(tag => {
+                const mcp = tag.parentNode;
+                const wrap = mcp.nextElementSibling;
+                if (!wrap || !wrap.classList.contains('ovo-think-saved')) return;
+                const info = infoFor(wrap);
+                const home = wrap.querySelector('.ovo-think-row');
+                if (!info || !home) return;
+                tag.classList.remove('mcp-call-apple');
+                mcp.classList.remove('mcp-has-apple');
+                tag.classList.add('ovo-think-on-avatar');
+                tag._ovoHome = home;
+                info.appendChild(tag);
+                wrap.classList.add('ovo-think-moved', 'ovo-think-moved-avatar');
+            });
             area.querySelectorAll('.ovo-think-saved:not(.ovo-think-moved)').forEach(wrap => {
                 const tag = wrap.querySelector('.ovo-think-tag');
                 const target = lastOfGroup(wrap);
@@ -34,6 +55,7 @@
                 wrap.classList.add('ovo-think-moved', 'ovo-think-moved-avatar');
             });
         } else {
+            let restored = false;
             area.querySelectorAll('.ovo-think-on-avatar').forEach(tag => {
                 const home = tag._ovoHome;
                 const wrap = home && home.closest('.ovo-think-wrap');
@@ -41,9 +63,15 @@
                 tag.classList.remove('ovo-think-on-avatar');
                 home.insertBefore(tag, home.firstChild);
                 wrap.classList.remove('ovo-think-moved', 'ovo-think-moved-avatar');
+                restored = true;
             });
+            // 挪回来以后，工具回合的苹果照旧回到「调用：」那一行
+            if (restored && window.OvoCallApple) window.OvoCallApple.squeeze(area);
         }
     }
+
+    // 给 call-apple.js 问：这个思维链是不是马上要挪到头像上（是的话它就别先抢走）
+    window.OvoThinkAvatar = { claims: wrap => wanted() && !!infoFor(wrap) };
 
     function start() {
         const area = document.getElementById('message-area');
