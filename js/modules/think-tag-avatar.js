@@ -44,6 +44,13 @@
                 info.appendChild(tag);
                 wrap.classList.add('ovo-think-moved', 'ovo-think-moved-avatar');
             });
+            // 已经挪上去的：他这一组后面又冒出新气泡（一条条流出来时），跟着挪到新的最后一条上
+            area.querySelectorAll('.ovo-think-on-avatar').forEach(tag => {
+                const wrap = tag._ovoHome && tag._ovoHome.closest('.ovo-think-wrap');
+                if (!wrap || !wrap.isConnected) return;
+                const info = infoFor(wrap);
+                if (info && info !== tag.parentNode) info.appendChild(tag);
+            });
             area.querySelectorAll('.ovo-think-saved:not(.ovo-think-moved)').forEach(wrap => {
                 const tag = wrap.querySelector('.ovo-think-tag');
                 const target = lastOfGroup(wrap);
