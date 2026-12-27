@@ -237,15 +237,31 @@ window.StorageSaveHealth = (() => {
     };
     return {
         isQuotaError,
+        // 一次没存上先不吵：iPhone 上开久了偶尔有一次写得慢/卡一下，过一会儿重存基本都能存上。
+        // 自己隔 15 秒重存，最多 3 次；3 次都不行（连着一分多钟存不进去）才提示，而且 10 分钟最多一次。
         report(error, scope) {
             const now = Date.now();
-            failures.set(scope, now + 30000);
+            const prev = failures.get(scope);
+            const tries = (prev ? prev.tries : 0) + 1;
+            failures.set(scope, { retryAt: now + 30000, tries });
             changed();
-            if (now - lastNoticeAt < 30000) return;
+            if (tries <= 3) {
+                setTimeout(() => {
+                    if (!failures.has(scope)) return;
+                    try {
+                        if (scope === 'full') saveData();
+                        else if (scope === 'settings') saveGlobalSettings();
+                        else if (scope.startsWith('private:')) saveCharacter(scope.slice(8));
+                        else if (scope.startsWith('group:')) saveGroup(scope.slice(6));
+                    } catch (_) { /* 下次再说 */ }
+                }, 15000);
+                return;
+            }
+            if (now - lastNoticeAt < 10 * 60000) return;
             lastNoticeAt = now;
             if (typeof showToast === 'function') showToast(isQuotaError(error)
-                ? '存储配额不足，保存未成功。请先导出备份，再整理数据并重试。'
-                : '本地数据保存失败，当前内容仍在页面中。请先导出备份，再重试保存。', 6000);
+                ? '存储配额不足，连着几次都没存上。页面里的内容还在，方便时先导出备份。'
+                : '连着几次都没存进本机，页面里的内容还在。方便时先导出一下备份。', 6000);
         },
         success(scope) {
             failures.delete(scope);
@@ -254,7 +270,7 @@ window.StorageSaveHealth = (() => {
         },
         hasFailures() { return failures.size > 0; },
         canRunBackground() {
-            return ![...failures.values()].some(retryAt => Date.now() < retryAt);
+            return ![...failures.values()].some(f => Date.now() < f.retryAt);
         }
     };
 })();
@@ -271,10 +287,8 @@ const performFullSave = async () => {
                 if (typeof showToast === 'function') {
                     showToast(`⚠️ 存储空间已使用 ${realPct.toFixed(0)}%，请立即导出备份！`, 6000);
                 }
-            } else if (est && est.inflated && shownPct > 90 && !ovoInflatedNoticeShown) {
-                ovoInflatedNoticeShown = true;
-                if (typeof showToast === 'function') showToast('OVO 这次开得久了，手机算的存储用量虚高（数据其实没满），存东西会变慢。方便时划掉重开一下就好', 6000);
             }
+            // 开久了系统记账虚高（数据其实没满）不再弹提示，存储页里那行说明还在
         } catch (_) { /* 不阻断主流程 */ }
     }
 
