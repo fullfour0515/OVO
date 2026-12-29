@@ -61,7 +61,7 @@
         const out = [];
         let cur = null;
         for (const el of area.children) {
-            if (el.classList.contains('kv-head') || el.classList.contains('kv-actions')) continue;
+            if (el.classList.contains('kv-head') || el.classList.contains('kv-actions') || el.classList.contains('kv-typing')) continue;
             const his = el.classList.contains('message-wrapper') && el.classList.contains('received') && !el.classList.contains('system-notification') && el.style.display !== 'none';
             if (his) { (cur ||= []).push(el); continue; }
             if (cur) { out.push(cur); cur = null; }
@@ -89,7 +89,71 @@
         const custom = flag('--kv-name');
         h.querySelector('.kv-head-name').textContent = custom || chat?.realName || chat?.name || '';
         const msg = round.map(messageOf).find(m => m && m.timestamp);
-        h.querySelector('.kv-head-time').textContent = msg ? stamp(msg.timestamp) : '';
+        if (!h.dataset.ts) h.dataset.ts = String(msg?.timestamp || typingSince || Date.now());
+        h.querySelector('.kv-head-time').textContent = stamp(msg?.timestamp || Number(h.dataset.ts));
+    }
+
+    // ---------- 正在输入：头像行 + 三个点；思考开始流式出来时换成展开的「深度思考」卡片 ----------
+    let typingSince = 0;
+    function typingOn() {
+        const el = document.getElementById('typing-indicator');
+        return !!el && el.hasAttribute('data-im-typing') && el.style.display !== 'none' && el.style.display !== '';
+    }
+    function typing(area) {
+        let el = area.querySelector(':scope > .kv-typing');
+        const wrappers = [...area.children].filter(n => n.classList.contains('message-wrapper') && !n.classList.contains('system-notification') && n.style.display !== 'none');
+        const lastSent = wrappers.map(n => n.classList.contains('sent')).lastIndexOf(true);
+        const replied = lastSent >= 0 && wrappers.slice(lastSent + 1).some(n => n.classList.contains('received'));
+        if (!typingOn() || replied) {
+            el?.remove();
+            if (!typingOn()) typingSince = 0;
+            return;
+        }
+        if (!typingSince) typingSince = Date.now();
+        if (!el) {
+            el = document.createElement('div');
+            el.className = 'kv-typing';
+            el.innerHTML = '<div class="kv-head"><img class="kv-head-avatar" alt=""><div class="kv-head-text"><div class="kv-head-name"></div><div class="kv-head-time"></div></div></div><div class="kv-dots"><i></i><i></i><i></i></div>';
+            const stick = area.scrollHeight - area.scrollTop - area.clientHeight < 160;
+            area.appendChild(el);
+            if (stick) area.scrollTop = area.scrollHeight;
+        } else if (el.nextElementSibling) area.appendChild(el);
+        const chat = currentChat();
+        const img = el.querySelector('.kv-head-avatar');
+        const src = chat?.avatar || '';
+        if (src && img.getAttribute('src') !== src) img.setAttribute('src', src);
+        el.querySelector('.kv-head-name').textContent = flag('--kv-name') || chat?.realName || chat?.name || '';
+        el.querySelector('.kv-head-time').textContent = stamp(typingSince);
+    }
+
+    function liveCard(wrap) {
+        if (wrap.querySelector(':scope > .kv-think')) return;
+        const card = document.createElement('div');
+        card.className = 'kv-think kv-live open';
+        card.innerHTML = `<button type="button" class="kv-think-head"><span class="kv-ic">${ICON.bulb}</span><span class="kv-think-title">深度思考</span><span class="kv-chev">${ICON.chevron}</span></button><div class="kv-think-body"></div>`;
+        const body = card.querySelector('.kv-think-body');
+        const title = card.querySelector('.kv-think-title');
+        const started = Date.now();
+        card.querySelector('.kv-think-head').addEventListener('click', event => { event.stopPropagation(); card.classList.toggle('open'); });
+        const sync = () => {
+            const area = document.getElementById('message-area');
+            const stick = area && area.scrollHeight - area.scrollTop - area.clientHeight < 160;
+            const sec = wrap.querySelector('.ovo-think-sec')?.textContent?.trim() || `${Math.max(1, Math.round((Date.now() - started) / 1000))}s`;
+            title.textContent = `深度思考（${sec}）`;
+            const lines = String(wrap.querySelector('.ovo-think-text')?.textContent || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
+            while (body.children.length > lines.length) body.lastChild.remove();
+            lines.forEach((line, i) => {
+                let p = body.children[i];
+                if (!p) { p = document.createElement('p'); body.appendChild(p); }
+                if (p.textContent !== line) p.textContent = line;
+            });
+            if (stick) area.scrollTop = area.scrollHeight;
+        };
+        const row = wrap.querySelector('.ovo-think-row') || wrap;
+        new MutationObserver(sync).observe(row, { childList: true, subtree: true, characterData: true });
+        const tick = setInterval(() => { if (!wrap.isConnected) clearInterval(tick); else sync(); }, 1000);
+        wrap.appendChild(card);
+        sync();
     }
 
     function thinkCard(wrap) {
@@ -193,17 +257,20 @@
 
     function place(area) {
         if (!on()) {
+            area.querySelector(':scope > .kv-typing')?.remove();
             if (area.querySelector('.kv-head, .kv-actions, .kv-think')) cleanup(area);
             if (area._kvMoved) { area._kvMoved = false; if (typeof renderMessages === 'function') renderMessages(false, true); }
             return;
         }
         unsqueeze(area);
         voiceUp(area);
+        typing(area);
         const all = rounds(area);
         const keep = new Set();
         all.forEach((round, i) => {
             head(round, keep);
             round.filter(w => w.classList.contains('ovo-think-saved')).forEach(thinkCard);
+            round.filter(w => w.classList.contains('ovo-think-live')).forEach(liveCard);
             // 最新一轮：后面没有她的消息了
             let after = round[round.length - 1].nextElementSibling, last = true;
             while (after) { if (after.classList.contains('message-wrapper') && after.classList.contains('sent')) { last = false; break; } after = after.nextElementSibling; }
@@ -231,6 +298,8 @@
             }
         }).observe(area, { childList: true, subtree: true });
         new MutationObserver(queue).observe(document.head, { childList: true, subtree: true, characterData: true });
+        const indicator = document.getElementById('typing-indicator');
+        if (indicator) new MutationObserver(queue).observe(indicator, { attributes: true, attributeFilter: ['style', 'data-im-typing'], childList: true, characterData: true, subtree: true });
         place(area);
     }
 
