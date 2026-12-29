@@ -263,6 +263,15 @@
             if (area._kvMoved) { area._kvMoved = false; if (typeof renderMessages === 'function') renderMessages(false, true); }
             return;
         }
+        // 加头像行、操作栏会把内容撑高：原来在底部就留在底部；不在底部就让屏幕上那一条原地不动
+        // （iPhone 的 Safari 不会自己补滚动，不补的话页面会往上跳一截）
+        const atBottom = area.scrollHeight - area.scrollTop - area.clientHeight < 4;
+        let pin = null;
+        if (!atBottom) {
+            const top = area.getBoundingClientRect().top;
+            pin = [...area.children].find(n => n.classList.contains('message-wrapper') && n.getBoundingClientRect().bottom > top);
+        }
+        const pinTop = pin ? pin.getBoundingClientRect().top : 0;
         unsqueeze(area);
         voiceUp(area);
         typing(area);
@@ -279,6 +288,11 @@
             actions(round, last && i === all.length - 1, keep);
         });
         area.querySelectorAll(':scope > .kv-head, :scope > .kv-actions').forEach(h => { if (!keep.has(h)) { h.querySelectorAll('.ovo-token-tag').forEach(tag => tag.remove()); h.remove(); } });
+        if (atBottom) area.scrollTop = area.scrollHeight;
+        else if (pin && pin.isConnected) {
+            const d = pin.getBoundingClientRect().top - pinTop;
+            if (Math.abs(d) > 0.5) area.scrollTop += d;
+        }
         // 已经画出来的翻页器也挪进操作栏
         area.querySelectorAll('.ovo-roll-pager').forEach(pg => {
             if (pg.closest('.kv-pager-slot')) return;
