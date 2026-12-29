@@ -32,9 +32,17 @@
             // 仿 Kelivo：重回删掉旧回复后直接瞬移到底，不要滑下去的移动感；之后流式往上顶照旧平滑
             const area = document.getElementById('message-area');
             if (area && window.OvoKelivo && window.OvoKelivo.on()) {
+                // 存盘有时要一两秒，等「正在输入」亮起（页面已经重画并滚到底）再多等一下才恢复平滑；最多等 8 秒
                 area.style.scrollBehavior = 'auto';
                 clearTimeout(area._kvSnapTimer);
-                area._kvSnapTimer = setTimeout(() => { area.style.scrollBehavior = ''; }, 800);
+                area._kvSnapObs?.disconnect();
+                const restore = () => { area._kvSnapObs?.disconnect(); clearTimeout(area._kvSnapTimer); area._kvSnapTimer = setTimeout(() => { area.style.scrollBehavior = ''; }, 500); };
+                const indicator = document.getElementById('typing-indicator');
+                if (indicator) {
+                    area._kvSnapObs = new MutationObserver(() => { if (indicator.style.display && indicator.style.display !== 'none') restore(); });
+                    area._kvSnapObs.observe(indicator, { attributes: true, attributeFilter: ['style'] });
+                }
+                area._kvSnapTimer = setTimeout(() => { area._kvSnapObs?.disconnect(); area.style.scrollBehavior = ''; }, 8000);
             }
             const live = chat.history.slice(turnIndex + 1, turnEnd(chat.history, turnIndex));
             const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
