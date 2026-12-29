@@ -4,6 +4,7 @@
     'use strict';
 
     function squeeze(area) {
+        if (window.OvoKelivo && window.OvoKelivo.on()) return; // 仿 Kelivo 主题自己把思考画成卡片
         area.querySelectorAll('.ovo-think-saved:not(.ovo-think-moved)').forEach(wrap => {
             const prev = wrap.previousElementSibling;
             // 移出上下文的调用行是藏起来的，苹果留在自己那一行

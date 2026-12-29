@@ -228,6 +228,8 @@
         replaceFinished(typeof currentChatId !== 'undefined' ? currentChatId : null);
         const wrap = buildBlock();
         wrap.classList.add('ovo-think-saved');
+        wrap._ovoThinkText = text; // 主题要在页面里直接展开思考（仿 Kelivo）时用
+        wrap._ovoThinkSeconds = Number(message.thinkingSeconds) || 0;
         wrap.dataset.id = message.id || '';
         const seconds = Number(message.thinkingSeconds) || 0;
         setSeconds(wrap, seconds ? formatSeconds(seconds) : '');
