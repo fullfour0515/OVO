@@ -47,7 +47,12 @@
         else pad.style.height = '0px';
         area.style.scrollBehavior = 'auto';
         area.scrollTop = want;
-        setTimeout(() => { area.style.scrollBehavior = ''; }, 0);
+        // 整页重画会在稍后再「滚到最底」一次，等它滚完再把她那条拉回原位
+        const target = hold ? hold.top : el.getBoundingClientRect().top;
+        setTimeout(() => {
+            if (el.isConnected) { const d = el.getBoundingClientRect().top - target; if (Math.abs(d) > 0.5) area.scrollTop += d; }
+            area.style.scrollBehavior = '';
+        }, 0);
         return true;
     }
     window.OvoKelivo = { on, pagerSlot, holdAnchor, refresh: () => { const area = document.getElementById('message-area'); if (area) place(area); } };
@@ -148,9 +153,15 @@
             el.className = 'kv-typing';
             el.innerHTML = '<div class="kv-head"><img class="kv-head-avatar" alt=""><div class="kv-head-text"><div class="kv-head-name"></div><div class="kv-head-time"></div></div></div><div class="kv-dots"><i></i><i></i><i></i></div>';
             const stick = area.scrollHeight - area.scrollTop - area.clientHeight < 160;
-            area.appendChild(el);
+            const pad = area.querySelector(':scope > .kv-hold');
+            area.insertBefore(el, pad || null);
             if (stick) area.scrollTop = area.scrollHeight;
-        } else if (el.nextElementSibling) area.appendChild(el);
+        } else {
+            // 保持在最后（重回时垫的空白除外）；位置对了就别动它，一动三个点的动画就从头来
+            const pad = area.querySelector(':scope > .kv-hold');
+            const after = el.nextElementSibling;
+            if (after && after !== pad) area.insertBefore(el, pad && pad.parentNode === area ? pad : null);
+        }
         const chat = currentChat();
         const img = el.querySelector('.kv-head-avatar');
         const src = chat?.avatar || '';
