@@ -310,10 +310,11 @@
 
     // ---------- 翻页器（在这一轮最后一个气泡下面） ----------
 
-    // 仿 Kelivo 的翻页：旧的一版拍个影子留在原地，换完后影子往一边滑走、新的一版同时从另一边滑进来，
-    // 像翻书一样两版一起动。delta=+1 下一版（内容往左走），-1 上一版；fromX 是手指已经拖开的距离。
-    const FLIP_MS = 300;
-    const FLIP_EASE = 'cubic-bezier(.22,.8,.24,1)';
+    // 仿 Kelivo 的翻页：旧的一版拍一张不透明的副本留在原地，换完后副本和新的一版并排成一条，
+    // 一起整屏平移（新的一版紧贴在旧版旁边），像左右翻页。delta=+1 下一版（内容往左走），-1 上一版；
+    // fromX 是手指已经拖开的距离，接着往下走，剩下的路越短动画越快。
+    const FLIP_MS = 280;
+    const FLIP_EASE = 'cubic-bezier(.25,.46,.45,.94)';
     function pageFlip(s, delta, fromX) {
         const area = document.getElementById('message-area');
         if (!area || busy) return false;
@@ -339,24 +340,25 @@
         layer.setAttribute('aria-hidden', 'true');
         layer.style.cssText = `position:absolute;left:0;top:${area.scrollTop}px;width:100%;height:0;pointer-events:none;z-index:1;`;
         shots.forEach(({ c, top, left, width: w, height }) => {
-            c.style.cssText += `;position:absolute;margin:0;top:${top}px;left:${left}px;width:${w}px;height:${height}px;box-sizing:border-box;transition:none;transform:translateX(${fromX}px);will-change:transform;`;
+            c.style.cssText += `;position:absolute;margin:0;top:${top}px;left:${left}px;width:${w}px;height:${height}px;box-sizing:border-box;transition:none;transform:translate3d(${fromX}px,0,0);will-change:transform;`;
             layer.appendChild(c);
         });
         area.appendChild(layer);
         const chat = currentChat();
         const now = turnState(chat, (chat?.history || []).findIndex(m => m.id === s.anchor.id));
         const fresh = now ? turnNodes(area, now) : [];
-        fresh.forEach(n => { n.style.transition = 'none'; n.style.transform = `translateX(${delta * width}px)`; n.style.willChange = 'transform'; });
+        fresh.forEach(n => { n.style.transition = 'none'; n.style.transform = `translate3d(${fromX + delta * width}px,0,0)`; n.style.willChange = 'transform'; });
         void area.offsetHeight;
+        const ms = Math.round(Math.max(170, FLIP_MS * (1 - Math.min(1, Math.abs(fromX) / width))));
         requestAnimationFrame(() => {
-            const go = `transform ${FLIP_MS}ms ${FLIP_EASE}`;
-            layer.querySelectorAll(':scope > *').forEach(c => { c.style.transition = `${go}, opacity ${FLIP_MS}ms ease`; c.style.transform = `translateX(${-delta * width}px)`; c.style.opacity = '0.4'; });
-            fresh.forEach(n => { n.style.transition = go; n.style.transform = ''; });
+            const go = `transform ${ms}ms ${FLIP_EASE}`;
+            layer.querySelectorAll(':scope > *').forEach(c => { c.style.transition = go; c.style.transform = `translate3d(${-delta * width}px,0,0)`; });
+            fresh.forEach(n => { n.style.transition = go; n.style.transform = 'translate3d(0,0,0)'; });
         });
         setTimeout(() => {
             layer.remove();
             fresh.forEach(n => { n.style.transition = ''; n.style.transform = ''; n.style.willChange = ''; });
-        }, FLIP_MS + 60);
+        }, ms + 60);
         return true;
     }
 
