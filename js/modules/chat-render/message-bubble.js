@@ -469,7 +469,20 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         const detail = document.createElement('div');
         detail.className = 'proactive-skip-thinking';
         detail.style.cssText = 'display:none;margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.85);color:#222;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left;max-height:50vh;overflow-y:auto;';
-        detail.textContent = message.proactiveThinking ? message.proactiveThinking : '这次没有带回思考过程';
+        // 这一轮用过的工具，跟平时聊天一样：「调用：xxx」点开看详情
+        const tools = Array.isArray(message.proactiveTools) ? message.proactiveTools : [];
+        if (tools.length && window.mcpManager && typeof window.mcpManager.renderMessageCard === 'function') {
+            tools.forEach(card => {
+                const row = document.createElement('div');
+                row.className = 'mcp-activity-wrapper proactive-skip-tool';
+                row.style.cssText = 'white-space:normal;margin-bottom:6px;';
+                row.innerHTML = window.mcpManager.renderMessageCard(card);
+                detail.appendChild(row);
+            });
+        }
+        const thought = document.createElement('div');
+        thought.textContent = message.proactiveThinking ? message.proactiveThinking : (tools.length ? '' : '这次没有带回思考过程');
+        detail.appendChild(thought);
         bubble.addEventListener('click', event => {
             event.stopPropagation();
             const open = detail.style.display === 'none';

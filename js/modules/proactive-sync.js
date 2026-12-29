@@ -524,8 +524,19 @@
             id: `proskip_${skip.id}`, role: 'system', type: 'proactive_skip', timestamp: at,
             content: `[system-display:${text}]`, parts: [{ type: 'text', text: forHim }],
             proactiveSkipText: text, proactiveThinking: String(skip.thinking || '').replace(/<\/?(thinking|think)>/gi, '').trim(),
-            isProactiveSkip: true, proactiveItemId: skip.id
+            isProactiveSkip: true, proactiveItemId: skip.id,
+            // 这一轮他用过的工具：点开通知能看到「调用：…」，点它看详情（只给她看）。图片不存，免得每次唤醒都往聊天里塞大图
+            ...(Array.isArray(skip.toolTrace) && skip.toolTrace.length ? { proactiveTools: skipTools(skip, at) } : {})
         };
+    }
+
+    function skipTools(skip, at) {
+        const lite = skip.toolTrace.map(t => (t && typeof t === 'object') ? { ...t, images: undefined, text: t.text || (Array.isArray(t.images) && t.images.length ? '[返回了图片，没存]' : t.text) } : t);
+        return traceCards({ id: `skip_${skip.id}`, toolTrace: lite, createdAt: at }).map(card => {
+            const rec = card.mcpActivity.record || {};
+            card.mcpActivity.detail = [rec.args ? `参数：${rec.args}` : '', rec.result ? `结果：${rec.result}` : ''].filter(Boolean).join('\n\n');
+            return card;
+        });
     }
 
     function readPullLock() { try { return JSON.parse(localStorage.getItem(PULL_LOCK_KEY) || 'null'); } catch (_) { return null; } }
