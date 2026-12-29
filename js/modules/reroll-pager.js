@@ -29,6 +29,13 @@
         try {
             const anchor = chat?.history?.[turnIndex];
             if (!anchor) return;
+            // 仿 Kelivo：重回删掉旧回复后直接瞬移到底，不要滑下去的移动感；之后流式往上顶照旧平滑
+            const area = document.getElementById('message-area');
+            if (area && window.OvoKelivo && window.OvoKelivo.on()) {
+                area.style.scrollBehavior = 'auto';
+                clearTimeout(area._kvSnapTimer);
+                area._kvSnapTimer = setTimeout(() => { area.style.scrollBehavior = ''; }, 800);
+            }
             const live = chat.history.slice(turnIndex + 1, turnEnd(chat.history, turnIndex));
             const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
             const at = Number.isInteger(anchor._rollIndex) && anchor._rollIndex <= rolls.length ? anchor._rollIndex : rolls.length;
