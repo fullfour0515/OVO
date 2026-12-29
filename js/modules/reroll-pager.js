@@ -165,9 +165,22 @@
     }
 
     // 让刚点的那个翻页器停在手指底下：换完版本后，按它原来在屏幕上的高度把滚动补回去
-    function holdPager(anchorId, top) {
+    // 仿 Kelivo 主题：翻页时钉住这一轮的开头（她那条消息），回复往下长短都不让页面上下跳
+    const kelivo = () => !!(window.OvoKelivo && window.OvoKelivo.on());
+    const anchorEl = (area, anchorId) => area && [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(anchorId)}"]`)].pop();
+    function holdTop(anchorId) {
         const area = document.getElementById('message-area');
+        if (kelivo()) { const el = anchorEl(area, anchorId); return el ? { el: 'anchor', top: el.getBoundingClientRect().top } : null; }
         const pager = area && area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(anchorId)}"]`);
+        return pager ? { el: 'pager', top: pager.getBoundingClientRect().top } : null;
+    }
+    function holdPager(anchorId, hold) {
+        const area = document.getElementById('message-area');
+        if (hold && typeof hold === 'object' && hold.el === 'anchor' && window.OvoKelivo?.refresh) window.OvoKelivo.refresh();
+        const pager = hold && typeof hold === 'object' && hold.el === 'anchor'
+            ? anchorEl(area, anchorId)
+            : area && area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(anchorId)}"]`);
+        const top = hold && typeof hold === 'object' ? hold.top : hold;
         if (!pager || top == null) return;
         const delta = pager.getBoundingClientRect().top - top;
         if (!delta) return;
@@ -308,7 +321,20 @@
             const chat = currentChat();
             const index = (chat?.history || []).findIndex(m => m.id === pager.dataset.anchor);
             const s = index >= 0 ? turnState(chat, index) : null;
-            if (s) switchTo(s.anchor.id, s.current + delta, pager.getBoundingClientRect().top);
+            if (!s) return;
+            const area = document.getElementById('message-area');
+            const fade = kelivo() && area ? turnNodes(area, s) : null;
+            switchTo(s.anchor.id, s.current + delta, holdTop(s.anchor.id));
+            // 仿 Kelivo：新的一版从翻的方向滑进来
+            if (fade && fade.length && !fade.some(n => n.isConnected)) {
+                const now = turnState(currentChat(), (currentChat()?.history || []).findIndex(m => m.id === s.anchor.id));
+                const fresh = now ? turnNodes(area, now) : [];
+                const width = area.clientWidth;
+                fresh.forEach(n => { n.style.transition = 'none'; n.style.transform = `translateX(${delta * width * 0.35}px)`; n.style.opacity = '0'; });
+                void area.offsetHeight;
+                fresh.forEach(n => { n.style.transition = 'transform 240ms cubic-bezier(.2,.7,.2,1), opacity 240ms ease'; n.style.transform = ''; n.style.opacity = ''; });
+                setTimeout(() => fresh.forEach(n => { n.style.transition = ''; }), 260);
+            }
         };
         pager.querySelector('.ovo-roll-prev').addEventListener('click', step(-1));
         pager.querySelector('.ovo-roll-next').addEventListener('click', step(1));
@@ -495,8 +521,7 @@
             const dir = dx < 0 ? -1 : 1;
             const width = area.clientWidth;
             setX(nodes, dir * width, 120);
-            const pager = area.querySelector(`.ovo-roll-pager[data-anchor="${CSS.escape(turn.anchor.id)}"]`);
-            const pagerTop = pager ? pager.getBoundingClientRect().top : null;
+            const pagerTop = holdTop(turn.anchor.id);
             setTimeout(() => {
                 switchTo(turn.anchor.id, turn.current - dir, pagerTop);
                 // 没换成（数据对不上之类）就把原来那版拉回来

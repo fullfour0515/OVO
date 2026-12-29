@@ -19,7 +19,7 @@
         }
         return el ? el.querySelector('.kv-pager-slot') : null;
     }
-    window.OvoKelivo = { on, pagerSlot };
+    window.OvoKelivo = { on, pagerSlot, refresh: () => { const area = document.getElementById('message-area'); if (area) place(area); } };
 
     const ICON = {
         copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
