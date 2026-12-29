@@ -29,6 +29,8 @@
         try {
             const anchor = chat?.history?.[turnIndex];
             if (!anchor) return;
+            // 仿 Kelivo：重回时她那条消息钉在屏幕上原地，旧回复消失、新回复出来都不让页面跳
+            if (window.OvoKelivo && window.OvoKelivo.on() && window.OvoKelivo.holdAnchor) window.OvoKelivo.holdAnchor(anchor.id);
             const live = chat.history.slice(turnIndex + 1, turnEnd(chat.history, turnIndex));
             const rolls = Array.isArray(anchor._rolls) ? anchor._rolls : [];
             const at = Number.isInteger(anchor._rollIndex) && anchor._rollIndex <= rolls.length ? anchor._rollIndex : rolls.length;
@@ -243,7 +245,7 @@
         const firstOf = id => children.findIndex(n => n.dataset?.id === id);
         const lastOf = id => { for (let i = children.length - 1; i >= 0; i--) if (children[i].dataset?.id === id) return i; return -1; };
         const isLead = n => n.classList.contains('time-divider') || n.classList.contains('ovo-context-start');
-        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn' || n.classList.contains('ovo-roll-spacer');
+        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn' || n.classList.contains('ovo-roll-spacer') || n.classList.contains('kv-hold');
 
         let from = firstOf(anchorId);
         if (from < 0) return false;
