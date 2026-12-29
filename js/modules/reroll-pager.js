@@ -243,7 +243,7 @@
         const firstOf = id => children.findIndex(n => n.dataset?.id === id);
         const lastOf = id => { for (let i = children.length - 1; i >= 0; i--) if (children[i].dataset?.id === id) return i; return -1; };
         const isLead = n => n.classList.contains('time-divider') || n.classList.contains('ovo-context-start');
-        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn' || n.classList.contains('ovo-roll-spacer') || n.classList.contains('ovo-roll-ghost');
+        const isButton = n => n.id === 'load-more-btn' || n.id === 'load-newer-btn' || n.classList.contains('ovo-roll-spacer');
 
         let from = firstOf(anchorId);
         if (from < 0) return false;
@@ -310,58 +310,6 @@
 
     // ---------- 翻页器（在这一轮最后一个气泡下面） ----------
 
-    // 仿 Kelivo 的翻页：旧的一版拍一张不透明的副本留在原地，换完后副本和新的一版并排成一条，
-    // 一起整屏平移（新的一版紧贴在旧版旁边），像左右翻页。delta=+1 下一版（内容往左走），-1 上一版；
-    // fromX 是手指已经拖开的距离，接着往下走，剩下的路越短动画越快。
-    const FLIP_MS = 280;
-    const FLIP_EASE = 'cubic-bezier(.25,.46,.45,.94)';
-    function pageFlip(s, delta, fromX) {
-        const area = document.getElementById('message-area');
-        if (!area || busy) return false;
-        if (typeof isGenerating !== 'undefined' && isGenerating) return false;
-        const old = turnNodes(area, s);
-        if (!old.length) return false;
-        const ar = area.getBoundingClientRect();
-        const shots = old.map(n => {
-            const r = n.getBoundingClientRect();
-            const c = n.cloneNode(true);
-            c.removeAttribute('data-id');
-            c.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
-            c.querySelectorAll('.ovo-roll-pager').forEach(e => e.remove());
-            return { c, top: r.top - ar.top, left: r.left - ar.left - fromX, width: r.width, height: r.height };
-        });
-        old.forEach(n => { n.style.transition = 'none'; n.style.transform = ''; n.style.opacity = ''; n.style.willChange = ''; });
-        switchTo(s.anchor.id, s.current + delta, holdTop(s.anchor.id));
-        if (old.some(n => n.isConnected)) return true; // 没换成：原样留着
-        const width = area.clientWidth;
-        if (getComputedStyle(area).position === 'static') area.style.position = 'relative';
-        const layer = document.createElement('div');
-        layer.className = 'ovo-roll-ghost';
-        layer.setAttribute('aria-hidden', 'true');
-        layer.style.cssText = `position:absolute;left:0;top:${area.scrollTop}px;width:100%;height:0;pointer-events:none;z-index:1;`;
-        shots.forEach(({ c, top, left, width: w, height }) => {
-            c.style.cssText += `;position:absolute;margin:0;top:${top}px;left:${left}px;width:${w}px;height:${height}px;box-sizing:border-box;transition:none;transform:translate3d(${fromX}px,0,0);will-change:transform;`;
-            layer.appendChild(c);
-        });
-        area.appendChild(layer);
-        const chat = currentChat();
-        const now = turnState(chat, (chat?.history || []).findIndex(m => m.id === s.anchor.id));
-        const fresh = now ? turnNodes(area, now) : [];
-        fresh.forEach(n => { n.style.transition = 'none'; n.style.transform = `translate3d(${fromX + delta * width}px,0,0)`; n.style.willChange = 'transform'; });
-        void area.offsetHeight;
-        const ms = Math.round(Math.max(170, FLIP_MS * (1 - Math.min(1, Math.abs(fromX) / width))));
-        requestAnimationFrame(() => {
-            const go = `transform ${ms}ms ${FLIP_EASE}`;
-            layer.querySelectorAll(':scope > *').forEach(c => { c.style.transition = go; c.style.transform = `translate3d(${-delta * width}px,0,0)`; });
-            fresh.forEach(n => { n.style.transition = go; n.style.transform = 'translate3d(0,0,0)'; });
-        });
-        setTimeout(() => {
-            layer.remove();
-            fresh.forEach(n => { n.style.transition = ''; n.style.transform = ''; n.style.willChange = ''; });
-        }, ms + 60);
-        return true;
-    }
-
     function makePager(anchorId) {
         const pager = document.createElement('span');
         pager.className = 'ovo-roll-pager';
@@ -374,8 +322,19 @@
             const index = (chat?.history || []).findIndex(m => m.id === pager.dataset.anchor);
             const s = index >= 0 ? turnState(chat, index) : null;
             if (!s) return;
-            if (kelivo() && pageFlip(s, delta, 0)) return;
+            const area = document.getElementById('message-area');
+            const fade = kelivo() && area ? turnNodes(area, s) : null;
             switchTo(s.anchor.id, s.current + delta, holdTop(s.anchor.id));
+            // 仿 Kelivo：新的一版从翻的方向滑进来
+            if (fade && fade.length && !fade.some(n => n.isConnected)) {
+                const now = turnState(currentChat(), (currentChat()?.history || []).findIndex(m => m.id === s.anchor.id));
+                const fresh = now ? turnNodes(area, now) : [];
+                const width = area.clientWidth;
+                fresh.forEach(n => { n.style.transition = 'none'; n.style.transform = `translateX(${delta * width * 0.25}px)`; n.style.opacity = '0'; });
+                void area.offsetHeight;
+                fresh.forEach(n => { n.style.transition = 'transform 170ms cubic-bezier(.2,.7,.2,1), opacity 150ms ease'; n.style.transform = ''; n.style.opacity = ''; });
+                setTimeout(() => fresh.forEach(n => { n.style.transition = ''; }), 190);
+            }
         };
         pager.querySelector('.ovo-roll-prev').addEventListener('click', step(-1));
         pager.querySelector('.ovo-roll-next').addEventListener('click', step(1));
@@ -552,7 +511,7 @@
             const fast = Math.abs(v) > FLICK && Math.sign(v) === Math.sign(dx) && Math.abs(dx) > 12;
             nodes.forEach(n => { n.style.willChange = ''; });
             g = null;
-            if (!can || !(Math.abs(dx) > GO || fast)) { setX(nodes, 0, 200); setTimeout(() => clear(nodes), 220); return; }
+            if (!can || !(Math.abs(dx) > GO || fast)) { const back = kelivo() ? 150 : 200; setX(nodes, 0, back); setTimeout(() => clear(nodes), back + 20); return; }
             if (typeof isGenerating !== 'undefined' && isGenerating) {
                 setX(nodes, 0, 200);
                 setTimeout(() => clear(nodes), 220);
@@ -560,9 +519,9 @@
                 return;
             }
             const dir = dx < 0 ? -1 : 1;
-            if (kelivo() && pageFlip(turn, -dir, dx)) return;
             const width = area.clientWidth;
-            setX(nodes, dir * width, 120);
+            const quick = kelivo(); // 仿 Kelivo：滑走滑回都更快
+            setX(nodes, dir * width, quick ? 90 : 120);
             const pagerTop = holdTop(turn.anchor.id);
             setTimeout(() => {
                 switchTo(turn.anchor.id, turn.current - dir, pagerTop);
@@ -574,12 +533,12 @@
                 const now = index >= 0 ? turnState(chat, index) : null;
                 if (!now) return;
                 const fresh = turnNodes(area, now);
-                setX(fresh, -dir * width * 0.45, 0);
+                setX(fresh, -dir * width * (quick ? 0.3 : 0.45), 0);
                 fresh.forEach(n => { n.style.opacity = '0'; });
                 void area.offsetHeight;
-                setX(fresh, 0, 220);
-                setTimeout(() => clear(fresh), 240);
-            }, 120);
+                setX(fresh, 0, quick ? 170 : 220);
+                setTimeout(() => clear(fresh), quick ? 190 : 240);
+            }, quick ? 90 : 120);
         };
         area.addEventListener('touchend', end, { passive: true });
         area.addEventListener('touchcancel', () => { if (g) { const n = g.nodes; setX(n, 0, 180); setTimeout(() => clear(n), 200); g = null; } }, { passive: true });
