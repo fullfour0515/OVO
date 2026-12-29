@@ -258,6 +258,7 @@
     function place(area) {
         if (!on()) {
             area.querySelector(':scope > .kv-typing')?.remove();
+            area.querySelectorAll('.kv-voice').forEach(w => w.classList.remove('kv-voice'));
             if (area.querySelector('.kv-head, .kv-actions, .kv-think')) cleanup(area);
             if (area._kvMoved) { area._kvMoved = false; if (typeof renderMessages === 'function') renderMessages(false, true); }
             return;
@@ -269,6 +270,7 @@
         const keep = new Set();
         all.forEach((round, i) => {
             head(round, keep);
+            round.forEach(w => w.classList.toggle('kv-voice', !!w.querySelector(':scope > .message-bubble-row > .voice-bubble')));
             round.filter(w => w.classList.contains('ovo-think-saved')).forEach(thinkCard);
             round.filter(w => w.classList.contains('ovo-think-live')).forEach(liveCard);
             // 最新一轮：后面没有她的消息了
