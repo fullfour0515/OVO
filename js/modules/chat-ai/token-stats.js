@@ -163,7 +163,9 @@ const ChatTokenStats = (() => {
         };
         const push = (value, key, role, messageId = '', fixed = false) => {
             const text = cleanText(value);
-            if (!fixed && meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'toolCalls' ? 'toolCalls' : 'extra';
+            // 之前几轮调过的工具：进上下文时换成了一条「[系统记录：这里你实际调用了工具…]」，也算工具调用与返回，不算对话历史
+            if (/^\s*\[系统记录：这里你实际调用了工具/.test(text)) key = 'toolCalls';
+            else if (!fixed && meta.historyTexts && !['system','developer','tools'].includes(role)) key = meta.historyTexts.includes(value) ? 'shortTermMemory' : key === 'toolCalls' ? 'toolCalls' : 'extra';
             for (const m of text.matchAll(/data:(?:image|audio|video|application)\/[\w.+-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=\r\n]+/gi)) encodedMediaText += m[0].length;
             docs.push({ text, role, messageId, spans: spans(text, ['systemRules','extra','cot'].includes(key) ? candidates : [], key) });
         };
