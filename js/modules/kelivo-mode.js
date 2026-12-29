@@ -62,6 +62,8 @@
         let cur = null;
         for (const el of area.children) {
             if (el.classList.contains('kv-head') || el.classList.contains('kv-actions') || el.classList.contains('kv-typing')) continue;
+            // 主题把时间分隔藏起来了，隔着它的两段还算同一轮，不重复头像行
+            if (el.classList.contains('time-divider') && getComputedStyle(el).display === 'none') continue;
             const his = el.classList.contains('message-wrapper') && el.classList.contains('received') && !el.classList.contains('system-notification') && el.style.display !== 'none';
             if (his) { (cur ||= []).push(el); continue; }
             if (cur) { out.push(cur); cur = null; }
