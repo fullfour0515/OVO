@@ -468,7 +468,7 @@ const contentMatch = content.match(/^\[.*?(?:消息|回复)[：:]([\s\S]+)\]$/);
         bubble.textContent = `${label} ▸`;
         const detail = document.createElement('div');
         detail.className = 'proactive-skip-thinking';
-        detail.style.cssText = 'display:none;margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(200,200,200,0.3);color:#666;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left;max-height:50vh;overflow-y:auto;';
+        detail.style.cssText = 'display:none;margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.85);color:#222;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;text-align:left;max-height:50vh;overflow-y:auto;';
         detail.textContent = message.proactiveThinking ? message.proactiveThinking : '这次没有带回思考过程';
         bubble.addEventListener('click', event => {
             event.stopPropagation();
