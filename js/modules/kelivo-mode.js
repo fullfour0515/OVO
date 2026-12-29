@@ -19,43 +19,7 @@
         }
         return el ? el.querySelector('.kv-pager-slot') : null;
     }
-    // 重回：记下她那条消息在屏幕上的位置，之后每次重排都把它放回原处；
-    // 内容不够长时在最底下垫空白，新回复长出来就慢慢收掉，垫完了就放手
-    let hold = null;
-    function holdAnchor(id) {
-        const area = document.getElementById('message-area');
-        const el = area && [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(id)}"]`)].pop();
-        hold = el ? { id, top: el.getBoundingClientRect().top, at: Date.now() } : null;
-    }
-    function releaseHold(area) { hold = null; area.querySelectorAll(':scope > .kv-hold').forEach(n => n.remove()); }
-    function applyHold(area) {
-        if (!hold) return false;
-        const el = [...area.querySelectorAll(`.message-wrapper[data-id="${CSS.escape(hold.id)}"]`)].pop();
-        // 她又发了新消息、或者过了很久，就不管了
-        let next = el && el.nextElementSibling, newer = false;
-        while (next) { if (next.classList.contains('message-wrapper') && next.classList.contains('sent')) { newer = true; break; } next = next.nextElementSibling; }
-        if (!el || newer || Date.now() - hold.at > 180000) { releaseHold(area); return false; }
-        let pad = area.querySelector(':scope > .kv-hold');
-        if (!pad) { pad = document.createElement('div'); pad.className = 'kv-hold'; pad.setAttribute('aria-hidden', 'true'); }
-        if (area.lastElementChild !== pad) area.appendChild(pad);
-        const oldPad = pad.offsetHeight;
-        const want = area.scrollTop + (el.getBoundingClientRect().top - hold.top);
-        const max = area.scrollHeight - oldPad - area.clientHeight;
-        const need = Math.ceil(want - max);
-        if (need > 0) { pad.style.height = `${need}px`; hold.padded = true; }
-        else if (hold.padded || Date.now() - hold.at > 1500) releaseHold(area); // 新回复把空白填满了，放手
-        else pad.style.height = '0px';
-        area.style.scrollBehavior = 'auto';
-        area.scrollTop = want;
-        // 整页重画会在稍后再「滚到最底」一次，等它滚完再把她那条拉回原位
-        const target = hold ? hold.top : el.getBoundingClientRect().top;
-        setTimeout(() => {
-            if (el.isConnected) { const d = el.getBoundingClientRect().top - target; if (Math.abs(d) > 0.5) area.scrollTop += d; }
-            area.style.scrollBehavior = '';
-        }, 0);
-        return true;
-    }
-    window.OvoKelivo = { on, pagerSlot, holdAnchor, refresh: () => { const area = document.getElementById('message-area'); if (area) place(area); } };
+    window.OvoKelivo = { on, pagerSlot, refresh: () => { const area = document.getElementById('message-area'); if (area) place(area); } };
 
     const ICON = {
         copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
@@ -97,7 +61,7 @@
         const out = [];
         let cur = null;
         for (const el of area.children) {
-            if (el.classList.contains('kv-head') || el.classList.contains('kv-actions') || el.classList.contains('kv-typing') || el.classList.contains('kv-hold')) continue;
+            if (el.classList.contains('kv-head') || el.classList.contains('kv-actions') || el.classList.contains('kv-typing')) continue;
             // 主题把时间分隔藏起来了，隔着它的两段还算同一轮，不重复头像行
             if (el.classList.contains('time-divider') && getComputedStyle(el).display === 'none') continue;
             const his = el.classList.contains('message-wrapper') && el.classList.contains('received') && !el.classList.contains('system-notification') && el.style.display !== 'none';
@@ -153,14 +117,11 @@
             el.className = 'kv-typing';
             el.innerHTML = '<div class="kv-head"><img class="kv-head-avatar" alt=""><div class="kv-head-text"><div class="kv-head-name"></div><div class="kv-head-time"></div></div></div><div class="kv-dots"><i></i><i></i><i></i></div>';
             const stick = area.scrollHeight - area.scrollTop - area.clientHeight < 160;
-            const pad = area.querySelector(':scope > .kv-hold');
-            area.insertBefore(el, pad || null);
+            area.appendChild(el);
             if (stick) area.scrollTop = area.scrollHeight;
         } else {
-            // 保持在最后（重回时垫的空白除外）；位置对了就别动它，一动三个点的动画就从头来
-            const pad = area.querySelector(':scope > .kv-hold');
-            const after = el.nextElementSibling;
-            if (after && after !== pad) area.insertBefore(el, pad && pad.parentNode === area ? pad : null);
+            // 保持在最后；位置对了就别动它，一动三个点的动画就从头来
+            if (el.nextElementSibling) area.appendChild(el);
         }
         const chat = currentChat();
         const img = el.querySelector('.kv-head-avatar');
@@ -302,7 +263,6 @@
     function place(area) {
         if (!on()) {
             area.querySelector(':scope > .kv-typing')?.remove();
-            releaseHold(area);
             area.querySelectorAll('.kv-voice').forEach(w => w.classList.remove('kv-voice'));
             if (area.querySelector('.kv-head, .kv-actions, .kv-think')) cleanup(area);
             if (area._kvMoved) { area._kvMoved = false; if (typeof renderMessages === 'function') renderMessages(false, true); }
@@ -333,8 +293,7 @@
             actions(round, last && i === all.length - 1, keep);
         });
         area.querySelectorAll(':scope > .kv-head, :scope > .kv-actions').forEach(h => { if (!keep.has(h)) { h.querySelectorAll('.ovo-token-tag').forEach(tag => tag.remove()); h.remove(); } });
-        if (applyHold(area)) { /* 重回中：她那条消息钉住 */ }
-        else if (atBottom) area.scrollTop = area.scrollHeight;
+        if (atBottom) area.scrollTop = area.scrollHeight;
         else if (pin && pin.isConnected) {
             const d = pin.getBoundingClientRect().top - pinTop;
             if (Math.abs(d) > 0.5) area.scrollTop += d;
@@ -360,10 +319,6 @@
             }
         }).observe(area, { childList: true, subtree: true });
         new MutationObserver(queue).observe(document.head, { childList: true, subtree: true, characterData: true });
-        // 她自己上下划了就不再钉住
-        const letGo = () => { if (hold) releaseHold(area); };
-        area.addEventListener('touchmove', letGo, { passive: true });
-        area.addEventListener('wheel', letGo, { passive: true });
         const indicator = document.getElementById('typing-indicator');
         if (indicator) new MutationObserver(queue).observe(indicator, { attributes: true, attributeFilter: ['style', 'data-im-typing'], childList: true, characterData: true, subtree: true });
         place(area);
