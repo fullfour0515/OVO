@@ -10,7 +10,16 @@
         return !!screen && getComputedStyle(screen).getPropertyValue(name).trim().replace(/['"]/g, '');
     };
     const on = () => flag('--ovo-kelivo') === 'on';
-    window.OvoKelivo = { on };
+    // 翻页器「‹ 2/3 ›」放进操作栏、省略号右边（reroll-pager.js 来问）
+    function pagerSlot(row) {
+        let el = row && row.closest('.message-wrapper');
+        while (el && !el.classList.contains('kv-actions')) {
+            el = el.nextElementSibling;
+            if (el && el.classList.contains('message-wrapper') && el.classList.contains('sent')) return null;
+        }
+        return el ? el.querySelector('.kv-pager-slot') : null;
+    }
+    window.OvoKelivo = { on, pagerSlot };
 
     const ICON = {
         copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></svg>',
@@ -111,7 +120,7 @@
         if (!bar) {
             bar = document.createElement('div');
             bar.className = 'kv-actions';
-            bar.innerHTML = ['copy', 'redo', 'speak', 'translate', 'more'].map(k => `<button type="button" class="kv-act kv-act-${k}" aria-label="${k}">${ICON[k]}</button>`).join('') + '<span class="kv-tokens"></span>';
+            bar.innerHTML = ['copy', 'redo', 'speak', 'translate', 'more'].map(k => `<button type="button" class="kv-act kv-act-${k}" aria-label="${k}">${ICON[k]}</button>`).join('') + '<span class="kv-pager-slot"></span><span class="kv-tokens"></span>';
             bar.querySelector('.kv-act-copy').addEventListener('click', async event => {
                 event.stopPropagation();
                 const lines = currentRound(bar).map(messageOf).filter(m => m && !m.isThinking && m.type !== 'mcp_activity')
@@ -168,9 +177,28 @@
         if (window.OvoCallApple) window.OvoCallApple.squeeze(area);
     }
 
+    // 语音卡片挪到思考（和工具）卡片下面、正文前面，跟 Kelivo 一样；只挪页面上的位置，聊天记录不动
+    function voiceUp(area) {
+        for (const round of rounds(area)) {
+            const cards = round.filter(w => w.classList.contains('ovo-think-saved') || w.classList.contains('mcp-activity-wrapper'));
+            if (!cards.length) continue;
+            let anchor = cards[cards.length - 1];
+            const voices = round.filter(w => w.querySelector(':scope > .message-bubble-row > .voice-bubble') && round.indexOf(w) > round.indexOf(anchor));
+            for (const v of voices) {
+                if (anchor.nextElementSibling !== v) { anchor.after(v); area._kvMoved = true; }
+                anchor = v;
+            }
+        }
+    }
+
     function place(area) {
-        if (!on()) { if (area.querySelector('.kv-head, .kv-actions, .kv-think')) cleanup(area); return; }
+        if (!on()) {
+            if (area.querySelector('.kv-head, .kv-actions, .kv-think')) cleanup(area);
+            if (area._kvMoved) { area._kvMoved = false; if (typeof renderMessages === 'function') renderMessages(false, true); }
+            return;
+        }
         unsqueeze(area);
+        voiceUp(area);
         const all = rounds(area);
         const keep = new Set();
         all.forEach((round, i) => {
@@ -182,6 +210,12 @@
             actions(round, last && i === all.length - 1, keep);
         });
         area.querySelectorAll(':scope > .kv-head, :scope > .kv-actions').forEach(h => { if (!keep.has(h)) { h.querySelectorAll('.ovo-token-tag').forEach(tag => tag.remove()); h.remove(); } });
+        // 已经画出来的翻页器也挪进操作栏
+        area.querySelectorAll('.ovo-roll-pager').forEach(pg => {
+            if (pg.closest('.kv-pager-slot')) return;
+            const slot = pagerSlot(pg.closest('.message-wrapper')?.querySelector(':scope > .message-bubble-row'));
+            if (slot) { pg.style.marginLeft = '0'; slot.appendChild(pg); }
+        });
     }
 
     function start() {
