@@ -59,14 +59,22 @@
     // 他这一轮：连着的「他那边」的行（思考、工具、气泡、语音都算），碰到她的消息或时间分隔就断
     function rounds(area) {
         const out = [];
-        let cur = null;
+        let cur = null, curKey = null;
         for (const el of area.children) {
             if (el.classList.contains('kv-head') || el.classList.contains('kv-actions') || el.classList.contains('kv-typing')) continue;
             // 主题把时间分隔藏起来了，隔着它的两段还算同一轮，不重复头像行
             if (el.classList.contains('time-divider') && getComputedStyle(el).display === 'none') continue;
             const his = el.classList.contains('message-wrapper') && el.classList.contains('received') && !el.classList.contains('system-notification') && el.style.display !== 'none';
-            if (his) { (cur ||= []).push(el); continue; }
-            if (cur) { out.push(cur); cur = null; }
+            if (his) {
+                // 主动发来的消息（带 proactiveItemId）是新的一轮，就算紧挨着上一次回复，也另起头像行
+                const m = messageOf(el);
+                const key = m ? (m.proactiveItemId || '') : null;
+                if (cur && key !== null && curKey !== null && key !== curKey) { out.push(cur); cur = null; curKey = null; }
+                (cur ||= []).push(el);
+                if (key !== null) curKey = key;
+                continue;
+            }
+            if (cur) { out.push(cur); cur = null; curKey = null; }
         }
         if (cur) out.push(cur);
         return out;
