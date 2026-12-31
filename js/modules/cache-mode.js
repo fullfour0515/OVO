@@ -68,8 +68,12 @@
     // 只给「一串连续用户消息里的最后一条」带时间，避免每个小气泡都挂一个标签。
     function suffixFor(chat, chatType, msg, nextMsg) {
         if (!enabled() || chatType !== 'private' || !msg || msg.role !== 'user') return '';
-        if (nextMsg && nextMsg.role === 'user') return '';
         if (!msg.timestamp) return '';
+        // 发出去时带过时间的那条，之后后面又接上了用户消息（比如马上打了电话、通话内容补进来，
+        // 或回复中断后又发了一条），照样带着：拿掉的话这条和上次请求里的不一样，缓存从这里断开
+        const original = msg.id && Array.isArray(chat?.history) ? chat.history.find(m => m && m.id === msg.id) : null;
+        if (nextMsg && nextMsg.role === 'user' && !msg._cacheTagged && !original?._cacheTagged) return '';
+        if (original && !original._cacheTagged) original._cacheTagged = true;
         // 一起听的歌词每秒都在变，放进系统提示词会让整段缓存作废，所以只挂在这次请求的最后一条用户消息后面，不存。
         const listening = !nextMsg && window.OvoMusicTogether ? window.OvoMusicTogether.prompt(chat) : '';
         return `\n\n${msg.cacheEnv ? msg.cacheEnv + '\n' : ''}${timeTag(msg.timestamp, chat)}${listening ? '\n\n' + listening : ''}`;
@@ -78,11 +82,14 @@
     // 天气变了才记到这轮最后一条用户消息上；记过的消息不再改。
     function stampEnvironment(chat, historySlice, envText) {
         if (!envText || !chat || !Array.isArray(chat.history)) return false;
-        let target = null;
+        let target = null, at = -1;
         for (let i = historySlice.length - 1; i >= 0; i--) {
-            if (historySlice[i] && historySlice[i].role === 'user') { target = historySlice[i]; break; }
+            if (historySlice[i] && historySlice[i].role === 'user') { target = historySlice[i]; at = i; break; }
         }
         if (!target || target.cacheEnv) return false;
+        // 那条后面他已经回过了（挂电话后的通话记录、主动消息之类没有新的用户消息时）：它早就发过、进过缓存，
+        // 这时再往上记天气会把它改掉，缓存从这条断开。天气留到她下一条新消息再记。
+        if (historySlice.slice(at + 1).some(m => m && m.role === 'assistant')) return false;
         const original = chat.history.find(m => m.id === target.id);
         if (!original || original.cacheEnv) return false;
         let previous = '';
