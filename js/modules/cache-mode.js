@@ -535,7 +535,11 @@
             if (index > limit) {
                 report = `上一轮的前缀完整保留（${limit + 1} 段），这一轮应该能命中缓存。`;
             } else if (reached >= 0 && markedEnd >= 0 && current[index]?.text !== previous[index]?.text && reached < markedEnd && index > reached) {
-                report = `到「${previous[reached].label}」为止能读缓存，后面从「${previous[index].label}」开始重新算。`;
+                // 顺带写出那条到底哪里变了，方便看是什么改了旧消息
+                const before = previous[index], after = current[index];
+                let at = 0;
+                if (after) while (at < before.text.length && before.text[at] === after.text[at]) at++;
+                report = `到「${previous[reached].label}」为止能读缓存，后面从「${before.label}」开始重新算：上次「${snippet(before.text, at)}」，这次「${after ? snippet(after.text, at) : '（没了）'}」`;
             } else {
                 const before = previous[index];
                 const after = current[index];
